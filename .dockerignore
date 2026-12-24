@@ -3,6 +3,7 @@ node_modules
 .next
 out
 build
+*.tsbuildinfo
 
 # Local-only state (provided via volumes / runtime env)
 *.sqlite
@@ -15,15 +16,22 @@ public/avatars/*
 !public/avatars/.gitkeep
 public/sample/*.mp4
 
-# Secrets — pass at runtime with -e / --env-file, never bake into the image
+# Secrets — pass at runtime with -e / --env-file, never bake into the image.
+# A filled-in compose file holds the TMDB token too.
 .env*
+compose*.yaml
+compose*.yml
+docker-compose*
+*.pem
+*.key
 
 # VCS / tooling / docs
 .git
+.github
 .gitignore
 .claude
 .DS_Store
 npm-debug.log*
 Dockerfile
 .dockerignore
-README.md
+*.md

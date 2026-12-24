@@ -4,27 +4,10 @@ This runs the app as a single container on the NAS. The media library is an
 **externally-managed CMS** — you add/organize files on the NAS share, and the
 container scans it. Nothing about the library lives inside the container.
 
-## 1. Build & publish the image (from a dev machine)
+## 1. Build & publish the image
 
-The DS425+ is **x86-64 (amd64)**. On an Apple-Silicon Mac, cross-build for that
-arch (Rosetta makes this fast on `podman machine`):
-
-```bash
-# one-time: the podman VM must be able to run amd64. Rosetta is the fast path;
-# it is enabled by default on Apple-Silicon machines. Verify:
-podman run --rm --platform linux/amd64 docker.io/library/alpine uname -m   # -> x86_64
-
-# build for the NAS arch
-podman build --platform linux/amd64 -t personal-media-host:latest .
-
-# publish (substitute your Docker Hub user)
-podman login docker.io
-podman tag personal-media-host:latest docker.io/<dockerhub-user>/personal-media-host:latest
-podman push docker.io/<dockerhub-user>/personal-media-host:latest
-```
-
-> Image reports `linux/amd64`:
-> `podman inspect --format '{{.Os}}/{{.Architecture}}' personal-media-host:latest`
+See [PUBLISH.md](PUBLISH.md). Merging to `main` publishes `:latest` by itself; a manual build from a Mac is covered
+there too. The DS425+ is **x86-64 (amd64)**.
 
 ## 2. Prepare NAS shared folders
 
@@ -36,13 +19,38 @@ podman push docker.io/<dockerhub-user>/personal-media-host:latest
 Create them in **Control Panel → Shared Folder / File Station** if they don't
 exist. The `data` folder holds `media.sqlite` (+ WAL) and the cached artwork.
 
+### Choose who the app runs as
+
+The app doesn't run as root, so it can only touch what one ordinary NAS user can. Best is a user made just for it:
+
+1. *Control Panel → User & Group → Create*, e.g. `mediahost`. Give it **Read/Write** on the `media` and `docker`
+   shared folders, and no application permissions. Set the access on the user itself: access that comes from a
+   group doesn't reach the container unless you also list that group's number under `group_add`.
+2. Over SSH, look up its numbers and put them in `compose.yaml`, e.g. `user: "1027:100"`:
+   ```bash
+   id mediahost    # uid=1027(mediahost) gid=100(users) …
+   ```
+3. Give it the data folder. Don't `chmod` it (that can wipe Synology's own permissions), and leave the media
+   folder's owner alone.
+   ```bash
+   sudo chown -R 1027:100 /volume1/docker/personal-media-host/data
+   ```
+   If you mount artwork from another disk (`/data/images`), do the same for that folder.
+
+If something is off, the container log says so: it won't start without write access to `/data`, and it warns when
+it can't read or write `/media`.
+
 ## 3. Deploy in Container Manager
 
 Easiest: **Project → Create**, upload `compose.yaml` from this repo, and edit the
-`image`, host paths, and `TMDB_API_TOKEN` for your NAS. Container Manager pulls
+`image`, `user`, host paths, and `TMDB_API_TOKEN` for your NAS. Container Manager pulls
 the image from Docker Hub and starts it.
 
-Manual alternative (**Image → pull from Docker Hub**, then **Container → Create**):
+The project is the way to get the locked-down setup: a non-root user of your choice, a read-only container and no
+special privileges (see the comments in `compose.yaml`).
+
+Manual alternative (**Image → pull from Docker Hub**, then **Container → Create**). Unless
+you can set a user there, the app runs as `1000:1000`, and both folders must be writable by that id:
 - **Port:** map host `3000` → container `3000` (change the host side to avoid conflicts).
 - **Volumes:**
   - `/volume1/media` → `/media` (read-write)
@@ -116,7 +124,28 @@ Wi-Fi as the TV. If that fails too, the firewall is the likely cause: the TV dow
 - **Time zone:** `SCAN_AT_HOUR` is local time. If the daily scan fires at the
   wrong hour, set the container `TZ` env (e.g. `TZ=America/New_York`).
 
-## Upgrading from an image built before this fix
+## Upgrading to the non-root image
+
+Images built before 24 December 2026 ran as root, so the files in your data folder belong to root. The new image
+can't write to them until you hand them over, once. Until then it stops at startup, changes nothing, and logs these
+steps.
+
+1. **Stop** the project (*Container Manager → Project → Stop*).
+2. Over SSH, make a backup:
+   ```bash
+   sudo cp -a /volume1/docker/personal-media-host/data /volume1/docker/personal-media-host/data-backup
+   ```
+3. Follow [Choose who the app runs as](#choose-who-the-app-runs-as), including the `chown`.
+4. Update the project's `compose.yaml`: copy in `pull_policy`, `user`, `read_only`, `tmpfs`, `cap_drop` and
+   `security_opt` from the one in this repo.
+5. **Build** the project, check that it's healthy, then delete `data-backup`.
+
+To go back, change the image tag to `sha-cf30fc2`, the last one built to run as root, and **Build** again. It works
+with the new settings and the handed-over folder.
+
+If the container stops at once with `operation not permitted`, remove the `no-new-privileges` line and try again.
+
+## Upgrading from an image with a nested `/data/images` volume
 
 Earlier images had two defects that kept data out of your `/data` mount:
 

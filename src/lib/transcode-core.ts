@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { existsSync, statSync } from "node:fs";
-import { unlink } from "node:fs/promises";
+import { readdir, rename, stat, unlink } from "node:fs/promises";
 import { dirname, extname, join } from "node:path";
 
 import { eq } from "drizzle-orm";
@@ -12,7 +12,7 @@ import { walkVideos } from "./fs-scan";
 import type { DB, Logger } from "./scan";
 
 /**
- * Resolve the ffmpeg binary. In Docker we install the system package (apt) and
+ * Resolve the ffmpeg binary. In Docker we install the system package (apk) and
  * point `FFMPEG_PATH` at it; locally `ffmpeg-static` ships a bundled binary;
  * otherwise fall back to whatever `ffmpeg` is on PATH.
  */
@@ -27,12 +27,80 @@ export function outputFor(filePath: string): string {
   return join(dir, `${base.slice(dir.length + 1)}.mp4`);
 }
 
-/** Transcode one file to MP4 (H.264/AAC, faststart) via ffmpeg. */
-export function transcodeFile(input: string, output: string): Promise<void> {
-  const bin = resolveFfmpeg();
+/**
+ * The containers ffmpeg may open. Without a limit it goes by content, so a
+ * playlist renamed to `.avi` would make it read whatever other files that lists.
+ * Covers everything in `VIDEO_EXTENSIONS`, plus what mislabelled files often are.
+ */
+const INPUT_FORMATS =
+  "avi,asf,matroska,webm,mov,mp4,m4a,3gp,3g2,mj2,mpeg,mpegts,mpegvideo,flv,ogg,rm,dv,mxf,wtv,nut";
+
+/** Run ffmpeg to the end. Its messages go to our stderr too if `echo` is set. */
+function runFfmpeg(args: string[], echo = false): Promise<{ code: number | null; stderr: string }> {
+  return new Promise((resolve, reject) => {
+    const proc = spawn(resolveFfmpeg(), args, { stdio: ["ignore", "ignore", "pipe"] });
+    let stderr = "";
+    proc.stderr.on("data", (chunk: Buffer) => {
+      if (echo) process.stderr.write(chunk);
+      if (stderr.length < 64_000) stderr += chunk;
+    });
+    proc.on("error", reject);
+    proc.on("close", (code) => resolve({ code, stderr }));
+  });
+}
+
+/** Whether a video opens and has a picture. A conversion that was cut off doesn't. */
+async function isPlayableVideo(file: string): Promise<boolean> {
+  const { code } = await runFfmpeg([
+    "-v", "error", "-abort_on", "empty_output", "-format_whitelist", INPUT_FORMATS,
+    "-i", file, "-map", "0:v:0", "-frames:v", "1", "-f", "null", "-",
+  ]);
+  return code === 0;
+}
+
+/** A video's length in seconds, or null if its container doesn't say. */
+async function durationOf(file: string): Promise<number | null> {
+  // With no output, ffmpeg describes the input and exits with an error.
+  const { stderr } = await runFfmpeg(["-hide_banner", "-format_whitelist", INPUT_FORMATS, "-i", file]);
+  const m = /Duration: (\d+):(\d+):([\d.]+)/.exec(stderr);
+  return m ? Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3]) : null;
+}
+
+/** Move a file out of the way, to a name scans ignore. */
+async function setAside(file: string): Promise<string> {
+  let target = `${file}.old`;
+  for (let n = 2; existsSync(target); n++) target = `${file}.old${n}`;
+  await rename(file, target);
+  return target;
+}
+
+/** Drop what interrupted runs left in a folder. One still running keeps its file fresh. */
+async function removeStalePartials(dir: string) {
+  const hourAgo = Date.now() - 3_600_000;
+  for (const name of await readdir(dir)) {
+    if (!/^\.converting-\d+\.mp4$/.test(name)) continue;
+    const file = join(dir, name);
+    const info = await stat(file).catch(() => null);
+    if (info && info.mtimeMs < hourAgo) await unlink(file).catch(() => {});
+  }
+}
+
+/**
+ * Transcode one file to MP4 (H.264/AAC, faststart) via ffmpeg. It's written under
+ * a hidden name, which scans skip, and only gets its real name once complete. A
+ * file that already has that name is kept, as `.mp4.old`.
+ */
+async function transcodeFile(input: string, output: string, log: Logger): Promise<void> {
+  const dir = dirname(output);
+  await removeStalePartials(dir);
+  // Not based on the file's own name, which can already be as long as is allowed.
+  const partial = join(dir, `.converting-${process.pid}.mp4`);
   const args = [
     "-y",
+    "-format_whitelist", INPUT_FORMATS,
     "-i", input,
+    // Old camera files (MJPEG) use full-range colour; bring it to the usual range.
+    "-vf", "scale=out_range=tv",
     "-c:v", "libx264",
     "-preset", "veryfast",
     "-crf", "23",
@@ -40,16 +108,17 @@ export function transcodeFile(input: string, output: string): Promise<void> {
     "-c:a", "aac",
     "-b:a", "192k",
     "-movflags", "+faststart",
-    output,
+    partial,
   ];
-  return new Promise((resolve, reject) => {
-    const proc = spawn(bin, args, { stdio: ["ignore", "ignore", "inherit"] });
-    proc.on("error", reject);
-    proc.on("close", (code) => {
-      if (code === 0) resolve();
-      else reject(new Error(`ffmpeg exited with code ${code}`));
-    });
-  });
+  try {
+    const { code } = await runFfmpeg(args, true);
+    if (code !== 0) throw new Error(`ffmpeg exited with code ${code}`);
+    if (existsSync(output)) log(`  ⚠ the .mp4 already there doesn't play, kept as ${await setAside(output)}`);
+    await rename(partial, output);
+  } catch (err) {
+    await unlink(partial).catch(() => {});
+    throw err;
+  }
 }
 
 export interface TranscodeSummary {
@@ -57,6 +126,9 @@ export interface TranscodeSummary {
   alreadyDone: number;
   failed: number;
 }
+
+/** Another file can share the name, so only a file converted in this run is deleted. */
+const KEPT_NOTE = "    kept the original: the .mp4 was already there, so it may be from a different file";
 
 interface DbJob {
   kind: "movie" | "episode" | "version";
@@ -71,7 +143,8 @@ export interface DbTranscodeOptions {
 
 /**
  * DB mode: transcode every library row whose `filePath` isn't browser-playable
- * and repoint the row at the `.mp4`. Idempotent — an existing `.mp4` is reused.
+ * and repoint the row at the `.mp4`. Idempotent — an existing `.mp4` is reused,
+ * unless it doesn't play (left by an interrupted run), when it's made again.
  */
 export async function runDbTranscode(
   db: DB,
@@ -109,10 +182,10 @@ export async function runDbTranscode(
     const output = outputFor(job.filePath);
     const original = job.filePath;
 
-    if (existsSync(output)) {
+    if (existsSync(output) && (await isPlayableVideo(output))) {
       repoint(db, job, output);
-      if (opts.deleteOriginals) await safeDelete(original, output, log);
       log(`  ↺ already transcoded: ${output}`);
+      if (opts.deleteOriginals && existsSync(original)) log(KEPT_NOTE);
       summary.alreadyDone += 1;
       continue;
     }
@@ -124,9 +197,9 @@ export async function runDbTranscode(
 
     log(`  → ${original}`);
     try {
-      await transcodeFile(original, output);
+      await transcodeFile(original, output, log);
       repoint(db, job, output);
-      if (opts.deleteOriginals) await safeDelete(original, output, log);
+      if (opts.deleteOriginals) await deleteOriginal(original, output, log);
       log(`  ✓ ${output}`);
       summary.transcoded += 1;
     } catch (err) {
@@ -178,9 +251,9 @@ export async function transcodeFolder(
   for (const input of files) {
     const output = outputFor(input);
 
-    if (existsSync(output)) {
+    if (existsSync(output) && (await isPlayableVideo(output))) {
       log(`  ↺ already has MP4: ${output}`);
-      if (opts.deleteOriginals && !opts.dryRun) await safeDelete(input, output, log);
+      if (opts.deleteOriginals) log(KEPT_NOTE);
       summary.alreadyDone += 1;
       continue;
     }
@@ -193,9 +266,9 @@ export async function transcodeFolder(
 
     log(`  → ${input}`);
     try {
-      await transcodeFile(input, output);
+      await transcodeFile(input, output, log);
       log(`  ✓ ${output}`);
-      if (opts.deleteOriginals) await safeDelete(input, output, log);
+      if (opts.deleteOriginals) await deleteOriginal(input, output, log);
       summary.transcoded += 1;
     } catch (err) {
       log(`  ✗ failed: ${input} — ${err instanceof Error ? err.message : err}`);
@@ -207,11 +280,18 @@ export async function transcodeFolder(
   return summary;
 }
 
-/** Delete `original` only if the `.mp4` output exists and is non-empty. */
-async function safeDelete(original: string, output: string, log: Logger) {
+/**
+ * Delete an original this run has just converted, unless the result is shorter:
+ * ffmpeg also reports success when the source stopped being readable halfway.
+ */
+async function deleteOriginal(original: string, output: string, log: Logger) {
   if (original === output) return;
   try {
-    if (!existsSync(output) || statSync(output).size === 0) return;
+    const [before, after] = await Promise.all([durationOf(original), durationOf(output)]);
+    if (before === null || after === null || after < before - Math.max(2, before * 0.01)) {
+      log(`  ⚠ kept the original: can't confirm the .mp4 is as long (${after ?? "?"}s of ${before ?? "?"}s) — ${original}`);
+      return;
+    }
     await unlink(original);
     log(`  🗑 deleted original: ${original}`);
   } catch (err) {

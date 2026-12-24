@@ -30,6 +30,13 @@ Workflow: [`.github/workflows/docker-publish.yml`](.github/workflows/docker-publ
   ```
 - **Manual:** Actions tab → *Publish Docker image* → *Run workflow*.
 
+- **Weekly:** `:latest` is rebuilt from `main` every Monday, to pick up security fixes in Node, Alpine and `ffmpeg`.
+  The NAS only gets it when you update the project. GitHub switches off this schedule after 60 days without a commit;
+  turn it back on under *Actions → Weekly rebuild*. Publishing on merge isn't affected.
+
+Every image is started and tested the way `compose.yaml` runs it ([`docker/smoke-test.sh`](docker/smoke-test.sh))
+before it's pushed. Pull requests get the same build and test, without the push.
+
 The job builds `linux/amd64` only (the DS425+ arch), preserves the `HEALTHCHECK`,
 and pushes a standard Docker v2 manifest that Container Manager pulls cleanly.
 
@@ -45,8 +52,9 @@ then build and push:
 # one-time sanity check that amd64 runs:
 podman run --rm --platform linux/amd64 docker.io/library/alpine uname -m   # -> x86_64
 
-# build for the NAS arch (Docker manifest keeps the HEALTHCHECK)
-podman build --format docker --platform linux/amd64 -t personal-media-host:latest .
+# build for the NAS arch (Docker manifest keeps the HEALTHCHECK; --pull gets the
+# newest base image, and --no-cache the newest ffmpeg and Alpine packages)
+podman build --pull=always --no-cache --format docker --platform linux/amd64 -t personal-media-host:latest .
 podman inspect --format '{{.Os}}/{{.Architecture}}' personal-media-host:latest  # -> linux/amd64
 
 # publish
@@ -71,6 +79,8 @@ Prereqs on the NAS: create the shared folders for the library and app data — s
 1. **Container Manager → Project → Create.**
 2. Upload [`compose.yaml`](compose.yaml) from this repo and edit it for your NAS:
    - `image:` → `docker.io/<dockerhub-user>/personal-media-host:latest`
+   - `user:` → the NAS user the app runs as
+     ([how to choose](DEPLOY.md#choose-who-the-app-runs-as))
    - the two `volumes:` host paths (`/media` and `/data`)
    - `TMDB_API_TOKEN` (your TMDB v4 read token)
    - `SCAN_ON_STARTUP: "true"` **for the first run** (then set back to `"false"`)
@@ -86,12 +96,17 @@ Container → Create and set the same ports/volumes/env by hand.)*
 The database, artwork, and avatars live in mounted volumes, so they survive
 updates — only the app code changes.
 1. Publish a new image (Path A or B).
-2. **Project:** Container Manager → your Project → **Build** (re-pulls `:latest`)
-   and restart. **Standalone container:** *Image → pull* the new tag, then stop,
+2. **Project:** Container Manager → your Project → **Stop**, then **Build**. That
+   fetches the new `:latest` because `compose.yaml` has `pull_policy: always`;
+   without that line it may quietly reuse the old image. **Standalone container:** *Image → pull* the new tag, then stop,
    delete, and recreate the container with the same settings (or use the
    *Reset/Clear & recreate* action).
 3. Verify health: the container should report **healthy** (green) within ~40s,
    and `http://<nas-ip>:3000` should load.
+
+> **Coming from an image built before 24 December 2026?** Those ran as root, and the
+> data folder needs a one-time change first:
+> [Upgrading to the non-root image](DEPLOY.md#upgrading-to-the-non-root-image).
 
 ### Verifying a deployment
 - Container Manager shows the container **healthy** (the baked-in `HEALTHCHECK`).
