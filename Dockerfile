@@ -60,9 +60,10 @@ COPY docker/start.mjs ./
 
 # Everything the app writes lives under /data (sqlite + WAL, cached artwork,
 # uploaded avatars, job logs), so a single mount persists it all, and the rest
-# of the container can be read-only. Next insists on `.next/cache` for resized
-# images, so that points there too.
+# of the container can be read-only. Next insists on writing in two places of its
+# own: resized images, kept in /data too, and static files it can remake.
 RUN rm -rf .next/cache && ln -s /data/cache .next/cache \
+  && ln -s /tmp/route-cache .next/server/route-cache \
   && mkdir -p /data /media && chown 1000:1000 /data /media
 
 # Only the two real mount points. Declaring a NESTED path here (e.g.

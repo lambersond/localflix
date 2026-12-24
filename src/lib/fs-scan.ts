@@ -1,3 +1,4 @@
+import { statSync } from "node:fs";
 import { stat } from "node:fs/promises";
 import { readdir } from "node:fs/promises";
 import { basename, extname, join } from "node:path";
@@ -14,6 +15,9 @@ export const VIDEO_EXTENSIONS = new Set([
   ".ogv",
   ".avi",
 ]);
+
+/** Folders Synology adds: thumbnails, and files someone deleted. */
+const SYSTEM_DIRS = new Set(["@eaDir", "#recycle"]);
 
 /** Top-level folders treated as TV libraries (everything else is movies). */
 export const SHOW_ROOT_NAMES = new Set(["shows", "tv"]);
@@ -34,21 +38,48 @@ async function entryIsDirectory(entry: { isSymbolicLink(): boolean; isDirectory(
   return entry.isDirectory();
 }
 
-/** Recursively collect video files under a directory (symlink-aware). */
+function errorCode(err: unknown): string | undefined {
+  return (err as NodeJS.ErrnoException | null)?.code;
+}
+
+/** Report a folder that couldn't be listed, unless it just doesn't exist. */
+export function warnUnreadable(dir: string, err: unknown, warn: (message: string) => void = console.warn) {
+  if (errorCode(err) === "ENOENT") return;
+  warn(`  ⚠ can't read ${dir} (${errorCode(err)}), so its videos are left out. Check the folder's permissions.`);
+}
+
+/**
+ * Whether a file is really gone. `existsSync` also says "no" when the folder just
+ * can't be read, and a permissions problem must not look like a deleted file.
+ */
+export function isGone(path: string): boolean {
+  try {
+    statSync(path);
+    return false;
+  } catch (err) {
+    return errorCode(err) === "ENOENT" || errorCode(err) === "ENOTDIR";
+  }
+}
+
+/**
+ * Recursively collect video files under a directory (symlink-aware). A folder
+ * that can't be read is reported to `warn` and skipped.
+ */
 export async function walkVideos(
   dir: string,
-  options: { skipShowDirs?: boolean } = {},
+  options: { skipShowDirs?: boolean; warn?: (message: string) => void } = {},
 ): Promise<string[]> {
   let entries;
   try {
     entries = await readdir(dir, { withFileTypes: true });
-  } catch {
+  } catch (err) {
+    warnUnreadable(dir, err, options.warn);
     return [];
   }
 
   const out: string[] = [];
   for (const entry of entries) {
-    if (entry.name.startsWith(".")) continue; // skip hidden files (.DS_Store, etc.)
+    if (entry.name.startsWith(".") || SYSTEM_DIRS.has(entry.name)) continue; // hidden files (.DS_Store, etc.)
     const full = join(dir, entry.name);
     if (await entryIsDirectory(entry, full)) {
       if (options.skipShowDirs && SHOW_ROOT_NAMES.has(entry.name.toLowerCase())) {

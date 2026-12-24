@@ -1,4 +1,3 @@
-import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 
 import {
@@ -23,6 +22,7 @@ import {
   KNOWN_RATING_CODES,
   type ContentRules,
 } from "@/lib/content-rules";
+import { isGone } from "@/lib/fs-scan";
 import {
   formatRuntime,
   isBrowserPlayable,
@@ -1897,7 +1897,7 @@ export function findBrokenLinks(): BrokenLink[] {
     .from(movies)
     .all();
   for (const m of movieRows) {
-    if (!existsSync(m.filePath)) {
+    if (isGone(m.filePath)) {
       broken.push({ kind: "movie", id: m.id, title: m.title, subtitle: null, filePath: m.filePath });
     }
   }
@@ -1916,7 +1916,7 @@ export function findBrokenLinks(): BrokenLink[] {
     .innerJoin(shows, eq(seasons.showId, shows.id))
     .all();
   for (const e of episodeRows) {
-    if (!existsSync(e.filePath)) {
+    if (isGone(e.filePath)) {
       const code = `S${String(e.seasonNumber).padStart(2, "0")}E${String(e.episodeNumber).padStart(2, "0")}`;
       broken.push({
         kind: "episode",
@@ -2042,7 +2042,7 @@ export function removeBrokenLinks(
           .where(eq(movies.id, item.id))
           .get();
         if (!m) continue;
-        if (existsSync(m.filePath)) {
+        if (!isGone(m.filePath)) {
           summary.skippedReappeared++;
           continue;
         }
@@ -2068,7 +2068,7 @@ export function removeBrokenLinks(
           .where(eq(episodes.id, item.id))
           .get();
         if (!e) continue;
-        if (existsSync(e.filePath)) {
+        if (!isGone(e.filePath)) {
           summary.skippedReappeared++;
           continue;
         }

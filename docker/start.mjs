@@ -6,7 +6,7 @@
  * that did run as root), say exactly what to do. Without this the database fails
  * to open with a bare "unable to open database file".
  */
-import { accessSync, closeSync, constants, existsSync, mkdirSync, openSync, unlinkSync } from "node:fs";
+import { accessSync, closeSync, constants, existsSync, mkdirSync, openSync, readdirSync, unlinkSync } from "node:fs";
 import { dirname, join } from "node:path";
 
 const { R_OK, W_OK, X_OK } = constants;
@@ -97,8 +97,32 @@ if (!allows(mediaDir, R_OK | X_OK)) {
     `[start] user ${uid}:${gid} can't read ${mediaDir}, so scans will find nothing. ` +
       "Set `user:` in compose.yaml to a user with access to the media folder.",
   );
-} else if (!allows(mediaDir, W_OK)) {
-  console.warn(`[start] ${mediaDir} is read-only for user ${uid}:${gid}; converting videos won't work.`);
+} else {
+  if (!allows(mediaDir, W_OK)) {
+    console.warn(`[start] ${mediaDir} is read-only for user ${uid}:${gid}; converting videos won't work.`);
+  }
+  try {
+    const unreadable = readdirSync(mediaDir, { withFileTypes: true })
+      .filter((entry) => entry.isDirectory() && !/^(\.|@eaDir$|#recycle$)/.test(entry.name))
+      .map((entry) => join(mediaDir, entry.name))
+      .filter((dir) => !allows(dir, R_OK | X_OK));
+    if (unreadable.length > 0) {
+      console.warn(
+        `[start] user ${uid}:${gid} can't read ${unreadable.join(", ")}, so those videos won't play or be ` +
+          "scanned. Give that user access to the folder.",
+      );
+    }
+  } catch (err) {
+    console.warn(`[start] can't list ${mediaDir}:`, err.message);
+  }
+}
+
+// `.next/server/route-cache` in the image is a link to this. Next rewrites a few
+// static files there, such as the app manifest, and can remake them any time.
+try {
+  mkdirSync("/tmp/route-cache", { recursive: true });
+} catch (err) {
+  console.warn("[start] can't write to /tmp:", err.message);
 }
 
 await import("./server.js");

@@ -58,7 +58,9 @@ npm run transcode [-- --delete-original]
 ```
 
 `--dry-run` (prep mode) lists what would be converted without doing it. Conversion is idempotent —
-an existing sibling `.mp4` is reused. The conversion can also be triggered from the **/admin** page.
+an existing sibling `.mp4` is reused, unless it doesn't play: then it's kept as `.mp4.old` and made again. An original
+is only deleted if that same run converted it and the result is just as long. The conversion can also be triggered
+from the **/admin** page.
 
 ## Casting to a TV
 

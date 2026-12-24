@@ -15,6 +15,7 @@ import {
   preferPlayable,
   SHOW_ROOT_NAMES,
   walkVideos,
+  warnUnreadable,
 } from "./fs-scan";
 import {
   getMovieCast,
@@ -715,7 +716,7 @@ export function createScanner(db: DB, log: Logger) {
     log(`Scanning ${root} for movies…`);
 
     const { kept: files, skipped } = filterFiles(
-      await walkVideos(root, { skipShowDirs: true }),
+      await walkVideos(root, { skipShowDirs: true, warn: log }),
       includeNonPlayable,
     );
     if (skipped > 0) log(`  ⏭ skipped ${skipped} non-playable file(s) (setting: skip).`);
@@ -881,13 +882,14 @@ export function createScanner(db: DB, log: Logger) {
       let showDirs;
       try {
         showDirs = await readdir(showsRoot, { withFileTypes: true });
-      } catch {
+      } catch (err) {
+        warnUnreadable(showsRoot, err, log);
         continue; // no shows/ or tv/ folder
       }
       for (const showDir of showDirs) {
         if (!showDir.isDirectory() || showDir.name.startsWith(".")) continue;
         const { kept, skipped } = filterFiles(
-          await walkVideos(join(showsRoot, showDir.name)),
+          await walkVideos(join(showsRoot, showDir.name), { warn: log }),
           includeNonPlayable,
         );
         if (skipped > 0) log(`  ⏭ skipped ${skipped} non-playable file(s) in ${showDir.name}.`);
