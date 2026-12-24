@@ -183,6 +183,14 @@ export default function VideoPlayer({
     }
   }, [connected, remoteCurrentTime, saveProgress]);
 
+  /** Where a cast should start: where this page's player is. */
+  const getCastStart = useCallback(() => {
+    const v = videoRef.current;
+    if (!v || v.readyState === 0) return startAtRef.current; // hasn't loaded yet
+    // At the end there's nothing left to play, so start over, as Play does.
+    return v.currentTime >= v.duration - 1 ? 0 : v.currentTime;
+  }, []);
+
   // Start casting on connect: pause local, fling the file to the device with a
   // resume position. One retry if the first load fails, so a transient hiccup
   // doesn't end the session.
@@ -195,9 +203,8 @@ export default function VideoPlayer({
     if (castStartedRef.current) return;
     castStartedRef.current = true;
 
-    const v = videoRef.current;
-    const startAt = v && Number.isFinite(v.currentTime) && v.currentTime > 1 ? v.currentTime : resumeSeconds;
-    v?.pause();
+    const startAt = getCastStart();
+    videoRef.current?.pause();
 
     const base = castBaseUrl ?? window.location.href;
     const url = new URL(src, base).href;
@@ -224,7 +231,7 @@ export default function VideoPlayer({
     return () => {
       cancelled = true;
     };
-  }, [connected, loadMedia, src, posterUrl, castBaseUrl, castContentType, title, resumeSeconds]);
+  }, [connected, loadMedia, src, posterUrl, castBaseUrl, castContentType, title, getCastStart]);
 
   // On disconnect, resume the local element near the last remote position.
   const lastRemoteTimeRef = useRef(0);
@@ -250,13 +257,11 @@ export default function VideoPlayer({
 
   const castToTv = useCallback(
     async (deviceId: string, replace: boolean) => {
-      const v = videoRef.current;
-      v?.pause();
-      const position = v && v.currentTime > 1 ? v.currentTime : startAtRef.current;
-      await tv.play(deviceId, position, replace);
+      videoRef.current?.pause();
+      await tv.play(deviceId, getCastStart(), replace);
       onTvRef.current = true;
     },
-    [tv],
+    [tv, getCastStart],
   );
 
   /** Back to this page's own player, from where the TV got to. */
@@ -429,7 +434,8 @@ export default function VideoPlayer({
               type="button"
               onClick={() => {
                 if (tv.outdated) window.location.replace(`/watch/${playableId}`);
-                else leaveTv(tv.session!.position, tv.session!.state !== "ended");
+                else if (tv.session!.state === "ended") leaveTv(0, false);
+                else leaveTv(tv.session!.position, true);
               }}
               className={`cursor-pointer ${PILL_CLASS}`}
             >
