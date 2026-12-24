@@ -8,6 +8,11 @@ updates:
     groups:
       minor-and-patch:
         update-types: [minor, patch]
+    # Major versions often need code changes or don't fit the other packages yet,
+    # so those are done by hand. Security updates still come through.
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
   # The publish workflow pins these to exact commits, so they need a nudge.
   - package-ecosystem: github-actions
     directory: /
