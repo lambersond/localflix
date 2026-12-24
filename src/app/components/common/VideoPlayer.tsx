@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { useCast } from "./useCast";
+import { useRemotePlayback } from "./useRemotePlayback";
 
 interface VideoPlayerProps {
   src: string;
@@ -15,6 +16,8 @@ interface VideoPlayerProps {
   castContentType: string;
   /** Poster shown on the Cast device; relative `/tmdb-img/...` or null. */
   posterUrl: string | null;
+  /** Origin the Cast device should fetch from, if not the page's own. */
+  castBaseUrl: string | null;
 }
 
 const SAVE_INTERVAL_SECONDS = 10;
@@ -37,6 +40,7 @@ export default function VideoPlayer({
   resumeSeconds,
   castContentType,
   posterUrl,
+  castBaseUrl,
 }: Readonly<VideoPlayerProps>) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const lastSavedRef = useRef(0);
@@ -53,6 +57,7 @@ export default function VideoPlayer({
   const endedRef = useRef<() => void>(() => {});
   const onRemoteEnded = useCallback(() => endedRef.current(), []);
   const {
+    sdkStatus,
     available,
     connected,
     deviceName,
@@ -65,6 +70,9 @@ export default function VideoPlayer({
     seek,
     stopCasting,
   } = useCast(onRemoteEnded);
+  // Plain-HTTP and iOS: no Cast SDK, so use the browser's own casting instead.
+  const remote = useRemotePlayback(videoRef, sdkStatus === "unavailable");
+  const canCast = (available || remote.available) && !connected;
 
   // Keep the active playback position/duration in a ref so the various save
   // paths (which close over stale state) always read the live source: the Cast
@@ -171,8 +179,9 @@ export default function VideoPlayer({
     const startAt = v && Number.isFinite(v.currentTime) && v.currentTime > 1 ? v.currentTime : resumeSeconds;
     v?.pause();
 
-    const url = new URL(src, window.location.href).href;
-    const poster = posterUrl ? new URL(posterUrl, window.location.href).href : null;
+    const base = castBaseUrl ?? window.location.href;
+    const url = new URL(src, base).href;
+    const poster = posterUrl ? new URL(posterUrl, base).href : null;
 
     let cancelled = false;
     const attempt = (canRetry: boolean) => {
@@ -195,7 +204,7 @@ export default function VideoPlayer({
     return () => {
       cancelled = true;
     };
-  }, [connected, loadMedia, src, posterUrl, castContentType, title, resumeSeconds]);
+  }, [connected, loadMedia, src, posterUrl, castBaseUrl, castContentType, title, resumeSeconds]);
 
   // On disconnect, resume the local element near the last remote position.
   const lastRemoteTimeRef = useRef(0);
@@ -267,18 +276,22 @@ export default function VideoPlayer({
         <span aria-hidden>←</span> Back
       </Link>
 
-      {available && !connected && (
+      {canCast && (
         <button
           type="button"
-          onClick={() => void requestSession().catch(() => {})}
+          onClick={() => {
+            if (available) void requestSession().catch(() => {});
+            else remote.prompt();
+          }}
           className={`absolute right-4 top-4 z-10 cursor-pointer ${pillClass}`}
           aria-label="Cast to a device"
         >
-          <span aria-hidden>📺</span> Cast
+          <span aria-hidden>📺</span>{" "}
+          {remote.connected ? "Casting" : remote.isAirPlay ? "AirPlay" : "Cast"}
         </button>
       )}
 
-      {available && !connected && isLocalhost && (
+      {canCast && isLocalhost && !(available && castBaseUrl) && (
         <p className="absolute right-4 top-16 z-10 max-w-xs rounded bg-black/70 px-3 py-2 text-right text-xs text-yellow-300 backdrop-blur">
           Open this app by its LAN address (not localhost) so the cast device can reach the video.
         </p>
@@ -293,7 +306,9 @@ export default function VideoPlayer({
         autoPlay
         playsInline
         preload="metadata"
-        disableRemotePlayback
+        // Hides the browser's own cast button (ours replaces it). Don't use
+        // disableRemotePlayback for this: it turns off useRemotePlayback too.
+        controlsList="noremoteplayback"
         className="h-full w-full bg-black"
       />
 

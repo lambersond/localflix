@@ -57,6 +57,26 @@ The **admin page is unauthenticated by design (LAN trust)** and not linked in th
 navbar — reach it directly at `http://<nas-ip>:3000/admin` to trigger scans,
 transcodes, and artwork caching, and to see the last scan time.
 
+## 4. HTTPS (casting & installing the app)
+
+Browsers only allow Google Cast and app installation on **HTTPS** pages, so plain `http://<nas-ip>:3000` works
+for watching but not fully for those. DSM can do this without exposing the app to the internet:
+
+1. **Get a hostname and certificate.** *Control Panel → External Access → DDNS → Add*, provider **Synology**,
+   and request a Let's Encrypt certificate for it. A wildcard certificate for a Synology DDNS name is validated
+   through DNS, so no router ports need opening.
+2. **Make the name resolve to the NAS at home.** Add a local DNS override on your router (or Pi-hole etc.)
+   pointing `<name>.synology.me` at the NAS's LAN IP.
+3. **Add a reverse proxy.** *Control Panel → Login Portal → Advanced → Reverse Proxy → Create*:
+   - Source: `HTTPS`, hostname `<name>.synology.me`, port `3443` (any free port)
+   - Destination: `HTTP`, `localhost`, port `3000`
+4. **Set `CAST_BASE_URL`** on the container to the plain LAN address, e.g. `http://192.168.1.50:3000`, and give the
+   NAS a fixed IP. Chromecasts use Google's DNS and ignore your local override, so without this they can't find
+   the server.
+
+Then open `https://<name>.synology.me:3443` on each device and install from there. Don't forward the port on your
+router: the app has no login.
+
 ## Caveats (read before first scan)
 
 - **Symlinks:** the scanner follows symlinks, but a symlink only resolves inside
