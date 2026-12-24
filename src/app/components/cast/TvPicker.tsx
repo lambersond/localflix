@@ -61,6 +61,9 @@ export default function TvPicker({ onPick, onClose, browserOption }: Readonly<Tv
   }
 
   const searching = devices === null;
+  // Once a TV is being contacted, closing wouldn't stop it, and any problem
+  // would go unseen. It rarely takes more than a few seconds.
+  const connecting = connectingTo !== null;
 
   return (
     <dialog
@@ -68,7 +71,10 @@ export default function TvPicker({ onPick, onClose, browserOption }: Readonly<Tv
       onClose={onClose}
       // Clicks on the backdrop land on the dialog element itself.
       onClick={(event) => {
-        if (event.target === event.currentTarget) onClose();
+        if (event.target === event.currentTarget && !connecting) onClose();
+      }}
+      onCancel={(event) => {
+        if (connecting) event.preventDefault();
       }}
       // The player has its own keyboard shortcuts underneath.
       onKeyDown={(event) => event.stopPropagation()}
@@ -82,9 +88,10 @@ export default function TvPicker({ onPick, onClose, browserOption }: Readonly<Tv
           </h2>
           <button
             type="button"
+            disabled={connecting}
             onClick={onClose}
             aria-label="Close"
-            className="-m-2 cursor-pointer p-2 text-muted hover:text-foreground"
+            className="-m-2 cursor-pointer p-2 text-muted hover:text-foreground disabled:cursor-default disabled:opacity-40"
           >
             ✕
           </button>
@@ -124,7 +131,7 @@ export default function TvPicker({ onPick, onClose, browserOption }: Readonly<Tv
                   <li key={device.id}>
                     <button
                       type="button"
-                      disabled={connectingTo !== null}
+                      disabled={connecting}
                       onClick={() => void pick(device, false)}
                       className={ROW_CLASS}
                     >
@@ -160,7 +167,7 @@ export default function TvPicker({ onPick, onClose, browserOption }: Readonly<Tv
             {browserOption && (
               <button
                 type="button"
-                disabled={connectingTo !== null}
+                disabled={connecting}
                 // Must run straight from the tap: Safari ignores it otherwise.
                 onClick={() => {
                   browserOption.onSelect();
@@ -175,7 +182,7 @@ export default function TvPicker({ onPick, onClose, browserOption }: Readonly<Tv
             {!searching && !needsAddress && (
               <button
                 type="button"
-                disabled={connectingTo !== null}
+                disabled={connecting}
                 onClick={() => {
                   setDevices(null);
                   setError(null);

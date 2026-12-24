@@ -22,6 +22,8 @@ export default function NowCastingBar({
   initial,
 }: Readonly<{ initial: CastSessionView[] }>) {
   const [sessions, setSessions] = useState(initial.filter(isLive));
+  /** Why the last command didn't work. */
+  const [problem, setProblem] = useState<string | null>(null);
   const pathname = usePathname();
   // The player covers the page there, with its own controls.
   const hidden = pathname.startsWith("/watch/");
@@ -45,17 +47,32 @@ export default function NowCastingBar({
   }, [pathname, hidden, refresh]);
 
   async function control(session: CastSessionView, action: CastAction) {
-    await controlTv(session.id, action).catch(() => {});
+    setProblem(null);
+    try {
+      const { session: now } = await controlTv(session.id, action);
+      // The TV couldn't be reached to stop it, so it may well play on.
+      if (now.state === "lost") setProblem(describeSession(now));
+    } catch (err) {
+      setProblem(err instanceof Error ? err.message : "The TV didn't respond.");
+    }
     await refresh();
   }
 
-  if (hidden || sessions.length === 0) return null;
+  if (hidden || (sessions.length === 0 && !problem)) return null;
 
   return (
     <aside
       aria-label="Playing on a TV"
       className="fixed inset-x-0 bottom-0 z-40 border-t border-white/10 bg-surface/95 px-4 pb-[env(safe-area-inset-bottom)] backdrop-blur"
     >
+      {problem && (
+        <div className="mx-auto flex max-w-3xl items-center gap-2 py-2" role="alert">
+          <p className="min-w-0 flex-1 text-sm text-yellow-300">{problem}</p>
+          <button type="button" onClick={() => setProblem(null)} className={BUTTON_CLASS}>
+            OK
+          </button>
+        </div>
+      )}
       {sessions.map((session) => {
         const paused = session.state === "paused";
         const text = (

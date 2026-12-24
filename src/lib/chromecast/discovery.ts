@@ -119,6 +119,8 @@ async function describe(host: string, refresh: boolean): Promise<CastDevice | nu
     store.known.delete(host);
     return null;
   }
+  if (info) store.speakers.delete(host);
+  else if (store.speakers.has(host)) return null; // no answer this time; still a speaker
   const name = [info?.device_info?.name, info?.name].find(
     (n): n is string => typeof n === "string" && n.trim() !== "",
   );

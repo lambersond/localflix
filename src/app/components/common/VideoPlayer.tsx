@@ -75,6 +75,9 @@ export default function VideoPlayer({
   const tv = useTvSession(playableId, initialTvSession);
   const tvIsLive = tv.session !== null && isLive(tv.session);
   const [pickerOpen, setPickerOpen] = useState(false);
+  // Also when polling finds the cast: hiding the picker isn't enough, as it would
+  // come back once the cast is over.
+  if (pickerOpen && tv.session) setPickerOpen(false);
   const canCast = (available || usesServer) && !connected && !tv.session;
 
   /** Where local playback should start, or carry on after the TV. */
@@ -105,7 +108,8 @@ export default function VideoPlayer({
     if (cast.connected) {
       position = cast.time;
       duration = cast.duration > 0 ? cast.duration : null;
-    } else if (v && Number.isFinite(v.currentTime)) {
+    } else if (v && v.readyState > 0) {
+      // Before it has loaded, its position is 0, whatever was saved before.
       position = v.currentTime;
       duration = Number.isFinite(v.duration) ? v.duration : null;
     } else {
@@ -151,6 +155,8 @@ export default function VideoPlayer({
       if (document.visibilityState === "hidden") saveProgress();
     }
 
+    // On a slow phone the video can load before this script does.
+    if (video.readyState > 0) onLoadedMetadata();
     video.addEventListener("loadedmetadata", onLoadedMetadata);
     video.addEventListener("timeupdate", onTimeUpdate);
     video.addEventListener("pause", saveProgress);
@@ -433,7 +439,7 @@ export default function VideoPlayer({
         </CastPanel>
       )}
 
-      {pickerOpen && !tv.session && (
+      {pickerOpen && (
         <TvPicker
           onPick={castToTv}
           onClose={() => setPickerOpen(false)}

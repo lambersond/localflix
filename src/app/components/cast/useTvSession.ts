@@ -8,6 +8,8 @@ import { controlTv, fetchSessions, isLive, playOnTv, type CastSessionView } from
 import { usePolling } from "./usePolling";
 
 const POLL_MS = 2_000;
+/** Long enough to read. Commands usually fail because of a moment's bad Wi-Fi. */
+const SHOW_ERROR_MS = 6_000;
 
 /**
  * This profile's live cast of a title, if there is one. The TV may have started
@@ -127,6 +129,12 @@ export function useTvSession(
     },
     [playableId, apply],
   );
+
+  useEffect(() => {
+    if (!error) return;
+    const timer = setTimeout(() => setError(null), SHOW_ERROR_MS);
+    return () => clearTimeout(timer);
+  }, [error]);
 
   const sessionId = session?.id;
   const control = useCallback(
