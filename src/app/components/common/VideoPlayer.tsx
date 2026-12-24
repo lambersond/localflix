@@ -3,7 +3,13 @@
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 
+import { describeSession, isLive, type CastSessionView } from "../cast/api";
+import CastPanel, { PILL_CLASS } from "../cast/CastPanel";
+import TvPicker from "../cast/TvPicker";
+import { useTvSession } from "../cast/useTvSession";
+
 import { useCast } from "./useCast";
+import { useRemotePlayback } from "./useRemotePlayback";
 
 interface VideoPlayerProps {
   src: string;
@@ -15,19 +21,13 @@ interface VideoPlayerProps {
   castContentType: string;
   /** Poster shown on the Cast device; relative `/tmdb-img/...` or null. */
   posterUrl: string | null;
+  /** Origin the Cast device should fetch from, if not the page's own. */
+  castBaseUrl: string | null;
+  /** This video is already on a TV: show its controls instead of playing here. */
+  initialTvSession: CastSessionView | null;
 }
 
 const SAVE_INTERVAL_SECONDS = 10;
-
-function fmtTime(seconds: number): string {
-  if (!Number.isFinite(seconds) || seconds < 0) return "0:00";
-  const total = Math.floor(seconds);
-  const h = Math.floor(total / 3600);
-  const m = Math.floor((total % 3600) / 60);
-  const s = total % 60;
-  const mm = h > 0 ? String(m).padStart(2, "0") : String(m);
-  return `${h > 0 ? `${h}:` : ""}${mm}:${String(s).padStart(2, "0")}`;
-}
 
 export default function VideoPlayer({
   src,
@@ -37,6 +37,8 @@ export default function VideoPlayer({
   resumeSeconds,
   castContentType,
   posterUrl,
+  castBaseUrl,
+  initialTvSession,
 }: Readonly<VideoPlayerProps>) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const lastSavedRef = useRef(0);
@@ -53,6 +55,7 @@ export default function VideoPlayer({
   const endedRef = useRef<() => void>(() => {});
   const onRemoteEnded = useCallback(() => endedRef.current(), []);
   const {
+    sdkStatus,
     available,
     connected,
     deviceName,
@@ -65,6 +68,20 @@ export default function VideoPlayer({
     seek,
     stopCasting,
   } = useCast(onRemoteEnded);
+  // Plain-HTTP pages and iPhones have no Cast SDK. There, the server casts on
+  // our behalf, and the browser's own casting (AirPlay) is a second option.
+  const usesServer = sdkStatus === "unavailable";
+  const remote = useRemotePlayback(videoRef, usesServer);
+  const tv = useTvSession(playableId, initialTvSession);
+  const tvIsLive = tv.session !== null && isLive(tv.session);
+  const [pickerOpen, setPickerOpen] = useState(false);
+  // Also when polling finds the cast: hiding the picker isn't enough, as it would
+  // come back once the cast is over.
+  if (pickerOpen && tv.session) setPickerOpen(false);
+  const canCast = (available || usesServer) && !connected && !tv.session;
+
+  /** Where local playback should start, or carry on after the TV. */
+  const startAtRef = useRef(initialTvSession?.position ?? resumeSeconds);
 
   // Keep the active playback position/duration in a ref so the various save
   // paths (which close over stale state) always read the live source: the Cast
@@ -74,7 +91,16 @@ export default function VideoPlayer({
     castStateRef.current = { connected, time: remoteCurrentTime, duration: remoteDuration };
   }, [connected, remoteCurrentTime, remoteDuration]);
 
+  // The server saves progress for a TV it's driving. This page's idea of the
+  // position may be hours old by the time a locked phone wakes up.
+  const onTvRef = useRef(initialTvSession !== null);
+  useEffect(() => {
+    onTvRef.current = tv.session !== null;
+    if (tv.session) videoRef.current?.pause();
+  }, [tv.session]);
+
   const saveProgress = useCallback(() => {
+    if (onTvRef.current) return;
     const cast = castStateRef.current;
     const v = videoRef.current;
     let position: number;
@@ -82,7 +108,8 @@ export default function VideoPlayer({
     if (cast.connected) {
       position = cast.time;
       duration = cast.duration > 0 ? cast.duration : null;
-    } else if (v && Number.isFinite(v.currentTime)) {
+    } else if (v && v.readyState > 0) {
+      // Before it has loaded, its position is 0, whatever was saved before.
       position = v.currentTime;
       duration = Number.isFinite(v.duration) ? v.duration : null;
     } else {
@@ -111,9 +138,8 @@ export default function VideoPlayer({
     function onLoadedMetadata() {
       const v = videoRef.current;
       if (!v) return;
-      if (resumeSeconds > 1 && resumeSeconds < v.duration - 1) {
-        v.currentTime = resumeSeconds;
-      }
+      const startAt = startAtRef.current;
+      if (startAt > 1 && startAt < v.duration - 1) v.currentTime = startAt;
     }
 
     function onTimeUpdate() {
@@ -129,6 +155,8 @@ export default function VideoPlayer({
       if (document.visibilityState === "hidden") saveProgress();
     }
 
+    // On a slow phone the video can load before this script does.
+    if (video.readyState > 0) onLoadedMetadata();
     video.addEventListener("loadedmetadata", onLoadedMetadata);
     video.addEventListener("timeupdate", onTimeUpdate);
     video.addEventListener("pause", saveProgress);
@@ -145,7 +173,7 @@ export default function VideoPlayer({
       globalThis.removeEventListener("pagehide", saveProgress);
       document.removeEventListener("visibilitychange", onVisibility);
     };
-  }, [resumeSeconds, saveProgress]);
+  }, [saveProgress]);
 
   // Periodic save while casting (remote time updates ~1/s via state).
   useEffect(() => {
@@ -154,6 +182,14 @@ export default function VideoPlayer({
       saveProgress();
     }
   }, [connected, remoteCurrentTime, saveProgress]);
+
+  /** Where a cast should start: where this page's player is. */
+  const getCastStart = useCallback(() => {
+    const v = videoRef.current;
+    if (!v || v.readyState === 0) return startAtRef.current; // hasn't loaded yet
+    // At the end there's nothing left to play, so start over, as Play does.
+    return v.currentTime >= v.duration - 1 ? 0 : v.currentTime;
+  }, []);
 
   // Start casting on connect: pause local, fling the file to the device with a
   // resume position. One retry if the first load fails, so a transient hiccup
@@ -167,12 +203,12 @@ export default function VideoPlayer({
     if (castStartedRef.current) return;
     castStartedRef.current = true;
 
-    const v = videoRef.current;
-    const startAt = v && Number.isFinite(v.currentTime) && v.currentTime > 1 ? v.currentTime : resumeSeconds;
-    v?.pause();
+    const startAt = getCastStart();
+    videoRef.current?.pause();
 
-    const url = new URL(src, window.location.href).href;
-    const poster = posterUrl ? new URL(posterUrl, window.location.href).href : null;
+    const base = castBaseUrl ?? window.location.href;
+    const url = new URL(src, base).href;
+    const poster = posterUrl ? new URL(posterUrl, base).href : null;
 
     let cancelled = false;
     const attempt = (canRetry: boolean) => {
@@ -195,7 +231,7 @@ export default function VideoPlayer({
     return () => {
       cancelled = true;
     };
-  }, [connected, loadMedia, src, posterUrl, castContentType, title, resumeSeconds]);
+  }, [connected, loadMedia, src, posterUrl, castBaseUrl, castContentType, title, getCastStart]);
 
   // On disconnect, resume the local element near the last remote position.
   const lastRemoteTimeRef = useRef(0);
@@ -219,9 +255,53 @@ export default function VideoPlayer({
     saveProgress();
   }, [connected, saveProgress]);
 
+  const castToTv = useCallback(
+    async (deviceId: string, replace: boolean) => {
+      videoRef.current?.pause();
+      await tv.play(deviceId, getCastStart(), replace);
+      onTvRef.current = true;
+    },
+    [tv, getCastStart],
+  );
+
+  /** Back to this page's own player, from where the TV got to. */
+  const leaveTv = useCallback(
+    (position: number, keepWatching: boolean) => {
+      const v = videoRef.current;
+      startAtRef.current = position;
+      if (v && v.readyState > 0) v.currentTime = position;
+      // Browsers may refuse to start by themselves; the play button is there.
+      if (keepWatching) void v?.play().catch(() => {});
+      tv.leave();
+    },
+    [tv],
+  );
+
+  const stopTv = useCallback(async () => {
+    const final = await tv.control("stop");
+    // If the TV couldn't be reached, say so rather than playing in both places.
+    if (final?.state === "stopped") leaveTv(final.position, true);
+  }, [tv, leaveTv]);
+
+  // Explicit rather than a toggle on the server: another phone may have just
+  // done the same thing.
+  const toggleTv = useCallback(
+    () => void tv.control(tv.session?.state === "paused" ? "play" : "pause"),
+    [tv],
+  );
+
   // Keyboard controls target whichever player is active.
   useEffect(() => {
     function onKey(event: KeyboardEvent) {
+      if (tv.session) {
+        if (!tvIsLive) return;
+        if (event.key === " ") {
+          event.preventDefault();
+          toggleTv();
+        } else if (event.key === "ArrowRight") void tv.control("seekBy", 10);
+        else if (event.key === "ArrowLeft") void tv.control("seekBy", -10);
+        return;
+      }
       const cast = castStateRef.current;
       if (cast.connected) {
         switch (event.key) {
@@ -256,29 +336,30 @@ export default function VideoPlayer({
     }
     globalThis.addEventListener("keydown", onKey);
     return () => globalThis.removeEventListener("keydown", onKey);
-  }, [playOrPause, seek]);
-
-  const pillClass =
-    "flex items-center gap-2 rounded-full bg-black/60 px-4 py-2 text-sm font-medium text-white backdrop-blur transition hover:bg-black/80";
+  }, [playOrPause, seek, tv, tvIsLive, toggleTv]);
 
   return (
     <div className="fixed inset-0 z-50 bg-black">
-      <Link href={backHref} className={`absolute left-4 top-4 z-10 ${pillClass}`}>
+      <Link href={backHref} className={`absolute left-4 top-4 z-20 ${PILL_CLASS}`}>
         <span aria-hidden>←</span> Back
       </Link>
 
-      {available && !connected && (
+      {canCast && (
         <button
           type="button"
-          onClick={() => void requestSession().catch(() => {})}
-          className={`absolute right-4 top-4 z-10 cursor-pointer ${pillClass}`}
+          onClick={() => {
+            if (available) void requestSession().catch(() => {});
+            else setPickerOpen(true);
+          }}
+          className={`absolute right-4 top-4 z-10 cursor-pointer ${PILL_CLASS}`}
           aria-label="Cast to a device"
         >
-          <span aria-hidden>📺</span> Cast
+          <span aria-hidden>📺</span>{" "}
+          {remote.connected ? "Casting" : "Cast"}
         </button>
       )}
 
-      {available && !connected && isLocalhost && (
+      {canCast && available && isLocalhost && !castBaseUrl && (
         <p className="absolute right-4 top-16 z-10 max-w-xs rounded bg-black/70 px-3 py-2 text-right text-xs text-yellow-300 backdrop-blur">
           Open this app by its LAN address (not localhost) so the cast device can reach the video.
         </p>
@@ -289,59 +370,94 @@ export default function VideoPlayer({
         ref={videoRef}
         src={src}
         title={title}
-        controls={!connected}
-        autoPlay
+        controls={!connected && !tv.session}
+        autoPlay={initialTvSession === null}
         playsInline
         preload="metadata"
-        disableRemotePlayback
+        // Hides the browser's own cast button (ours replaces it). Don't use
+        // disableRemotePlayback for this: it turns off useRemotePlayback too.
+        controlsList="noremoteplayback"
         className="h-full w-full bg-black"
       />
 
       {connected && (
-        <div className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-6 bg-black/85 px-6 text-center text-white">
-          <span aria-hidden className="text-5xl">
-            📺
-          </span>
-          <p className="text-lg font-medium">Casting to {deviceName ?? "your device"}</p>
-          <p className="max-w-md truncate text-sm text-white/70">{title}</p>
-          <div className="flex items-center gap-8">
-            <button
-              type="button"
-              onClick={() => seek(remoteCurrentTime - 10)}
-              className="cursor-pointer text-sm text-white/90 hover:text-white"
-              aria-label="Back 10 seconds"
-            >
-              « 10s
-            </button>
-            <button
-              type="button"
-              onClick={playOrPause}
-              className="cursor-pointer text-4xl leading-none hover:text-white/80"
-              aria-label={remotePaused ? "Play" : "Pause"}
-            >
-              {remotePaused ? "▶" : "⏸"}
-            </button>
-            <button
-              type="button"
-              onClick={() => seek(remoteCurrentTime + 10)}
-              className="cursor-pointer text-sm text-white/90 hover:text-white"
-              aria-label="Forward 10 seconds"
-            >
-              10s »
-            </button>
-          </div>
-          <p className="text-sm tabular-nums text-white/60">
-            {fmtTime(remoteCurrentTime)} / {fmtTime(remoteDuration)}
-          </p>
-          {castError && <p className="text-sm text-yellow-300">{castError}</p>}
-          <button
-            type="button"
-            onClick={stopCasting}
-            className={`cursor-pointer ${pillClass}`}
-          >
+        <CastPanel
+          heading={`Casting to ${deviceName ?? "your device"}`}
+          title={title}
+          controls={{
+            position: remoteCurrentTime,
+            duration: remoteDuration,
+            paused: remotePaused,
+            onToggle: playOrPause,
+            onSeekBy: (seconds) => seek(remoteCurrentTime + seconds),
+          }}
+          error={castError}
+        >
+          <button type="button" onClick={stopCasting} className={`cursor-pointer ${PILL_CLASS}`}>
             Stop casting
           </button>
-        </div>
+        </CastPanel>
+      )}
+
+      {tv.session && (
+        <CastPanel
+          heading={describeSession(tv.session)}
+          title={title}
+          controls={
+            tvIsLive
+              ? {
+                  position: tv.position,
+                  duration: tv.session.duration,
+                  paused: tv.session.state === "paused",
+                  // Not while buffering: every skip buffers, and people tap it repeatedly.
+                  disabled:
+                    tv.syncing ||
+                    tv.session.state === "connecting" ||
+                    tv.session.state === "reconnecting",
+                  onToggle: toggleTv,
+                  onSeekBy: (seconds) => void tv.control("seekBy", seconds),
+                }
+              : undefined
+          }
+          error={tv.error}
+        >
+          {tvIsLive ? (
+            <button
+              type="button"
+              onClick={() => void stopTv()}
+              className={`cursor-pointer ${PILL_CLASS}`}
+            >
+              Stop casting
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => {
+                if (tv.outdated) window.location.replace(`/watch/${playableId}`);
+                else if (tv.session!.state === "ended") leaveTv(0, false);
+                else leaveTv(tv.session!.position, true);
+              }}
+              className={`cursor-pointer ${PILL_CLASS}`}
+            >
+              {tv.session.state === "ended" ? "Close" : "Watch here"}
+            </button>
+          )}
+        </CastPanel>
+      )}
+
+      {pickerOpen && (
+        <TvPicker
+          onPick={castToTv}
+          onClose={() => setPickerOpen(false)}
+          browserOption={
+            remote.available
+              ? {
+                  label: remote.isAirPlay ? "AirPlay…" : "Other devices…",
+                  onSelect: remote.prompt,
+                }
+              : null
+          }
+        />
       )}
     </div>
   );

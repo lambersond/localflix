@@ -21,6 +21,11 @@ services:
       MEDIA_DIR: "/media"
       IMAGE_DIR: "/data/images"
       LOG_DIR: "/data/logs"
+      # Set this if you open the app by name or over HTTPS (see DEPLOY.md): the
+      # NAS's plain LAN address, which Chromecasts use to fetch the video.
+      # CAST_BASE_URL: "http://192.168.1.50:3000"
+      # Only for Chromecasts the search misses, e.g. on another subnet.
+      # CAST_DEVICES: "192.168.2.40,192.168.2.41"
     volumes:
       # Your library — the externally-managed CMS share. Read-write so the admin
       # page's in-container transcode/prep can write converted files back.

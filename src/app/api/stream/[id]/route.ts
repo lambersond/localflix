@@ -139,6 +139,7 @@ export async function GET(
       headers: {
         "Content-Range": `bytes */${fileSize}`,
         "Accept-Ranges": "bytes",
+        ...CORS_HEADERS,
       },
     });
   }

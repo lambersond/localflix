@@ -2,6 +2,8 @@ import { notFound } from "next/navigation";
 
 import VideoPlayer from "@/app/components/common/VideoPlayer";
 import { getWatchMeta, getWatchProgress } from "@/db/queries";
+import { castBaseUrl } from "@/lib/chromecast/network";
+import { liveSessionFor } from "@/lib/chromecast/session";
 import { parsePlayableId } from "@/lib/media";
 import { getActiveProfileId, getContentRules } from "@/lib/profile";
 import { tmdbImage } from "@/lib/tmdb-image";
@@ -37,6 +39,10 @@ export default async function WatchPage({
       resumeSeconds={resumeSeconds}
       castContentType={meta.mimeType ?? "video/mp4"}
       posterUrl={tmdbImage(meta.posterPath)}
+      castBaseUrl={castBaseUrl()}
+      initialTvSession={
+        (profileId && liveSessionFor(profileId, id)?.view(profileId)) || null
+      }
     />
   );
 }

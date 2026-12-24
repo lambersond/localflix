@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#0a0a0a" />
+    <title>LocalFlix</title>
+    <style>
+      body {
+        margin: 0;
+        min-height: 100vh;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 16px;
+        padding: 24px;
+        box-sizing: border-box;
+        text-align: center;
+        background: #0a0a0a;
+        color: #ededed;
+        font-family: system-ui, sans-serif;
+      }
+      h1 { margin: 0; font-size: 22px; }
+      p { margin: 0; max-width: 32ch; color: #b3b3b3; line-height: 1.5; }
+      button {
+        border: 0;
+        border-radius: 4px;
+        padding: 12px 24px;
+        font: inherit;
+        font-weight: 600;
+        background: #ededed;
+        color: #0a0a0a;
+        cursor: pointer;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>Can’t reach LocalFlix</h1>
+    <p>Check that you’re on your home network and that the server is running.</p>
+    <!-- The URL is still the page that failed, so reloading retries it. -->
+    <button type="button" onclick="location.reload()">Try again</button>
+  </body>
+</html>

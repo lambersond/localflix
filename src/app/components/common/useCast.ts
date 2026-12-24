@@ -6,7 +6,7 @@ const SDK_SRC = "https://www.gstatic.com/cv/js/sender/v1/cast_sender.js?loadCast
 
 // The framework is a page-global singleton; guard load + init so multiple mounts
 // (or React StrictMode's double-invoke) don't re-load the script or re-init.
-let sdkLoadStarted = false;
+let sdkPromise: Promise<boolean> | null = null;
 let castOptionsSet = false;
 
 export interface CastMediaOptions {
@@ -17,7 +17,11 @@ export interface CastMediaOptions {
   currentTime: number;
 }
 
+/** Whether the Cast SDK can run here; "unavailable" means use a fallback. */
+export type CastSdkStatus = "loading" | "ready" | "unavailable";
+
 export interface UseCastResult {
+  sdkStatus: CastSdkStatus;
   /** A Cast device is on the network (button should show). */
   available: boolean;
   /** A cast session is active — drive playback remotely. */
@@ -33,24 +37,29 @@ export interface UseCastResult {
   stopCasting: () => void;
 }
 
-/** Load the sender SDK once, calling `onReady` when the framework is available. */
-function ensureSdk(onReady: () => void) {
-  if (typeof window === "undefined") return;
-  if (window.cast?.framework && window.chrome?.cast) {
-    onReady();
-    return;
-  }
-  const prev = window.__onGCastApiAvailable;
-  window.__onGCastApiAvailable = (isAvailable: boolean) => {
-    prev?.(isAvailable);
-    if (isAvailable) onReady();
-  };
-  if (sdkLoadStarted) return;
-  sdkLoadStarted = true;
-  const script = document.createElement("script");
-  script.src = SDK_SRC;
-  script.async = true;
-  document.head.appendChild(script);
+/**
+ * Load the sender SDK once; resolves to whether it's usable in this browser.
+ * The SDK is built on `navigator.presentation`, which browsers only expose in a
+ * secure context, so on plain-HTTP LAN addresses (and iOS) it can never work —
+ * skip the third-party download there and let the caller fall back.
+ */
+function loadSdk(): Promise<boolean> {
+  sdkPromise ??= new Promise((resolve) => {
+    if (!("presentation" in navigator)) {
+      resolve(false);
+      return;
+    }
+    window.__onGCastApiAvailable = (isAvailable) => {
+      // The SDK can report success with only half of itself loaded.
+      resolve(isAvailable && !!window.cast?.framework && !!window.chrome?.cast);
+    };
+    const script = document.createElement("script");
+    script.src = SDK_SRC;
+    script.async = true;
+    script.onerror = () => resolve(false);
+    document.head.appendChild(script);
+  });
+  return sdkPromise;
 }
 
 /** The CastContext, initialized with the default media receiver on first use. */
@@ -69,6 +78,7 @@ function castContext(): CastContextInstance | null {
 }
 
 export function useCast(onEnded?: () => void): UseCastResult {
+  const [sdkStatus, setSdkStatus] = useState<CastSdkStatus>("loading");
   const [available, setAvailable] = useState(false);
   const [connected, setConnected] = useState(false);
   const [deviceName, setDeviceName] = useState<string | null>(null);
@@ -85,12 +95,18 @@ export function useCast(onEnded?: () => void): UseCastResult {
   }, [onEnded]);
 
   useEffect(() => {
+    let cancelled = false;
     let cleanup: (() => void) | undefined;
 
-    ensureSdk(() => {
+    void loadSdk().then((usable) => {
+      if (cancelled) return;
       const w = window;
-      const context = castContext();
-      if (!context || !w.cast?.framework) return;
+      const context = usable ? castContext() : null;
+      if (!context || !w.cast?.framework) {
+        setSdkStatus("unavailable");
+        return;
+      }
+      setSdkStatus("ready");
       const fw = w.cast.framework;
 
       const onCastState = () => {
@@ -133,7 +149,10 @@ export function useCast(onEnded?: () => void): UseCastResult {
       };
     });
 
-    return () => cleanup?.();
+    return () => {
+      cancelled = true;
+      cleanup?.();
+    };
   }, []);
 
   const requestSession = useCallback(async () => {
@@ -171,6 +190,7 @@ export function useCast(onEnded?: () => void): UseCastResult {
   }, []);
 
   return {
+    sdkStatus,
     available,
     connected,
     deviceName,
