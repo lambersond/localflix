@@ -1,4 +1,5 @@
 import { isPlayableVisible, recordProgress } from "@/db/queries";
+import { liveSessionFor } from "@/lib/chromecast/session";
 import { parsePlayableId } from "@/lib/media";
 import { getActiveProfileId, getContentRules } from "@/lib/profile";
 
@@ -29,6 +30,12 @@ export async function POST(request: Request) {
   }
   // Don't record a resume point a restricted profile could never open again.
   if (!isPlayableVisible(await getContentRules(), parsed)) {
+    return new Response(null, { status: 204 });
+  }
+
+  // While this is on a TV the server saves progress itself; a phone waking up
+  // would only overwrite it with an older position.
+  if (typeof playableId === "string" && liveSessionFor(profileId, playableId)) {
     return new Response(null, { status: 204 });
   }
 

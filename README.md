@@ -62,28 +62,33 @@ an existing sibling `.mp4` is reused. The conversion can also be triggered from 
 
 ## Casting to a TV
 
-On the watch screen, a **Cast** button appears when there's a device to send to. Casting **sends the file to
-the device**, which decodes it directly, and progress still resumes where you left off. This avoids Chrome's
-fallback of mirroring the whole tab (a live re-encode on your computer), which is what stops "due to poor
-quality" when the machine can't keep up.
+Tap **Cast** on the watch screen and pick a TV. Casting **sends the file to the device**, which decodes it
+directly, and progress still resumes where you left off. This avoids Chrome's fallback of mirroring the whole tab
+(a live re-encode on your computer), which is what stops "due to poor quality" when the machine can't keep up.
 
-| You're using | Over HTTPS | Over plain `http://<nas-ip>:3000` |
-| --- | --- | --- |
-| Chrome / Edge on a computer | Google Cast, with full remote controls on the page | The browser's own casting, where it offers it |
-| Chrome on Android phone / tablet | Google Cast, with full remote controls on the page | The browser's own casting |
-| iPhone / iPad (any browser) | AirPlay only | AirPlay only |
+There are two ways it gets there, chosen automatically:
 
-Google's Cast SDK only runs on HTTPS pages (or `localhost`), so **HTTPS is recommended** — see
-[DEPLOY.md](DEPLOY.md#4-https-casting--installing-the-app). iPhones and iPads can only send to AirPlay devices:
-Apple gives web pages no way to reach a Chromecast.
+| You're using | Who controls the TV |
+| --- | --- |
+| **iPhone / iPad** (Safari, Chrome, or the installed app), and any browser on plain `http://<nas-ip>:3000` | **The LocalFlix server.** Works with every phone, because web pages on an iPhone can't reach a Chromecast themselves. AirPlay is offered as well when there's an AirPlay device. |
+| **Chrome / Edge / Android over HTTPS** | **The browser**, through Google's Cast button |
+
+When the server is in control, the film doesn't depend on your phone: lock it, close the app, or let it run out of
+battery and the TV plays on, with your place saved. Reopen LocalFlix and a bar at the bottom shows what's playing.
+Anyone at home can pause or stop from their own phone. A kids profile only sees and controls titles it's allowed.
 
 Things to know:
 
-- **Don't open the app as `localhost` to cast** — the TV has to fetch the video from your server and can't reach
-  `localhost`. Use the LAN address, or set `CAST_BASE_URL` to it. The player shows a hint if you're on `localhost`.
-- **`CAST_BASE_URL`** (e.g. `http://192.168.1.50:3000`) makes Google Cast devices fetch video from that address,
-  whatever address you opened the app on. Set it when using HTTPS: Chromecasts often can't resolve a private
-  hostname, or don't trust its certificate.
+- **The server looks for TVs on its own network** (the `/24` around the IP address you open LocalFlix at) when you
+  open the picker. No host networking or extra ports are needed in Docker. TVs on a guest network or a separate
+  VLAN won't show up.
+- **`CAST_DEVICES`** (e.g. `192.168.2.40,192.168.2.41`) adds TVs that the search can't find.
+- **`CAST_BASE_URL`** (e.g. `http://192.168.1.50:3000`) is the address TVs fetch video from. You need it when you
+  open LocalFlix by a hostname or over HTTPS: Chromecasts often can't resolve a private hostname, or don't trust its
+  certificate. Use the IP address, not a name: it also tells the server which network to look for TVs on.
+- **Reserve IP addresses** for the NAS and your TVs in the router, so they don't change.
+- **Restarting the server** mid-film doesn't stop the TV, but LocalFlix stops tracking it, so your place is saved
+  only up to then.
 - The device still has to be able to **decode the file**. Chromecast handles H.264/AAC MP4 up to 1080p natively;
   4K or HEVC/H.265 may fail — convert those with the **Convert** tool (above) first.
 

@@ -57,10 +57,11 @@ The **admin page is unauthenticated by design (LAN trust)** and not linked in th
 navbar — reach it directly at `http://<nas-ip>:3000/admin` to trigger scans,
 transcodes, and artwork caching, and to see the last scan time.
 
-## 4. HTTPS (casting & installing the app)
+## 4. HTTPS (installing the app on Android & desktop)
 
-Browsers only allow Google Cast and app installation on **HTTPS** pages, so plain `http://<nas-ip>:3000` works
-for watching but not fully for those. DSM can do this without exposing the app to the internet:
+This is optional. Watching, casting to a Chromecast, and an iPhone's *Add to Home Screen* all work on plain
+`http://<nas-ip>:3000`. Android and desktop Chrome only **install** the app from an HTTPS page. DSM can do this
+without exposing the app to the internet:
 
 1. **Get a hostname and certificate.** *Control Panel → External Access → DDNS → Add*, provider **Synology**,
    and request a Let's Encrypt certificate for it. A wildcard certificate for a Synology DDNS name is validated
@@ -76,6 +77,21 @@ for watching but not fully for those. DSM can do this without exposing the app t
 
 Then open `https://<name>.synology.me:3443` on each device and install from there. Don't forward the port on your
 router: the app has no login.
+
+### If no TVs show up when casting
+
+The container has to reach the TV on ports 8008, 8009 and 8443, and the TV has to reach the NAS on port 3000. If the
+**DSM firewall** is on (*Control Panel → Security → Firewall*), allow port 3000 from your LAN. To check the first
+half, run this over SSH with your TV's IP address (a printed name means it works):
+
+```bash
+sudo docker exec personal-media-host node -e "fetch('http://192.168.1.60:8008/setup/eureka_info?params=name').then(r=>r.text()).then(console.log,console.error)"
+```
+
+If that works but the picker is still empty, add the address to `CAST_DEVICES`.
+
+If the TV is found but says it couldn't play the video, open `http://<nas-ip>:3000` on another device on the same
+Wi-Fi as the TV. If that fails too, the firewall is the likely cause: the TV downloads the video itself.
 
 ## Caveats (read before first scan)
 

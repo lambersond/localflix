@@ -2,21 +2,11 @@ import { notFound } from "next/navigation";
 
 import VideoPlayer from "@/app/components/common/VideoPlayer";
 import { getWatchMeta, getWatchProgress } from "@/db/queries";
+import { castBaseUrl } from "@/lib/chromecast/network";
+import { liveSessionFor } from "@/lib/chromecast/session";
 import { parsePlayableId } from "@/lib/media";
 import { getActiveProfileId, getContentRules } from "@/lib/profile";
 import { tmdbImage } from "@/lib/tmdb-image";
-
-/**
- * Optional LAN origin for Cast devices to fetch from (e.g. when the app is on
- * HTTPS under a name the TV can't resolve). Ignored if it isn't a valid URL.
- */
-function castBaseUrl(): string | null {
-  const raw = process.env.CAST_BASE_URL?.trim();
-  if (!raw) return null;
-  if (URL.canParse(raw) && /^https?:/i.test(raw)) return raw;
-  console.warn(`[cast] ignoring invalid CAST_BASE_URL="${raw}" (expected http://host:port)`);
-  return null;
-}
 
 export default async function WatchPage({
   params,
@@ -50,6 +40,9 @@ export default async function WatchPage({
       castContentType={meta.mimeType ?? "video/mp4"}
       posterUrl={tmdbImage(meta.posterPath)}
       castBaseUrl={castBaseUrl()}
+      initialTvSession={
+        (profileId && liveSessionFor(profileId, id)?.view(profileId)) || null
+      }
     />
   );
 }

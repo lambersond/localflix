@@ -1,10 +1,12 @@
 import type { Metadata, Viewport } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
 import "./globals.css";
+import NowCastingBar from "./components/cast/NowCastingBar";
 import Navbar from "./components/common/Navbar";
 import ServiceWorkerRegistrar from "./components/common/ServiceWorkerRegistrar";
 import ProfileGate from "./components/profile/ProfileGate";
 import { listProfiles } from "@/db/queries";
+import { visibleSessions } from "@/lib/chromecast/access";
 import { getActiveProfile } from "@/lib/profile";
 
 const geistSans = Geist({
@@ -49,6 +51,8 @@ export default async function RootLayout({
           <>
             <Navbar activeProfile={activeProfile} profiles={profiles} />
             {children}
+            {/* Keyed so switching profile never leaves the previous one's titles up. */}
+            <NowCastingBar key={activeProfile.id} initial={visibleSessions(activeProfile)} />
           </>
         ) : (
           <ProfileGate profiles={profiles} />
