@@ -1,50 +1,84 @@
 name: Publish Docker image
 
-# Builds the amd64 image on GitHub's native x86-64 runners (no local emulation)
-# and pushes it to Docker Hub. See PUBLISH.md for the one-time secret setup.
+# Builds the amd64 image on GitHub's native x86-64 runners (no local emulation),
+# tests it, and pushes it to Docker Hub. Pull requests only build and test. See
+# PUBLISH.md for the one-time secret setup.
 
 on:
   push:
     branches: [main]
     tags: ["v*"] # e.g. v1.2.0 -> also tags the image 1.2.0 / 1.2 / 1
+  pull_request:
   workflow_dispatch: # allow manual runs from the Actions tab
+  workflow_call: # from weekly-rebuild.yml
 
+permissions:
+  contents: read
+
+# Publish one at a time, so runs that overlap can't leave an older build as
+# `latest`. `max` keeps every waiting run; the default drops all but the newest,
+# which could be a version tag.
+concurrency:
+  group: docker-publish-${{ github.event_name == 'pull_request' && github.ref || 'publish' }}
+  queue: max
+
+# Actions are pinned to exact commits, because a tag can be moved to other code
+# and this job holds the Docker Hub token. Dependabot proposes updates.
 jobs:
   publish:
     runs-on: ubuntu-latest
+    env:
+      PUBLISH: ${{ github.event_name != 'pull_request' }}
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
 
       - name: Set up Buildx
-        uses: docker/setup-buildx-action@v3
-
-      - name: Log in to Docker Hub
-        uses: docker/login-action@v3
-        with:
-          username: ${{ vars.DOCKERHUB_USERNAME }}
-          password: ${{ secrets.DOCKERHUB_TOKEN }}
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
 
       - name: Compute image tags
         id: meta
-        uses: docker/metadata-action@v5
+        uses: docker/metadata-action@c299e40c65443455700f0fdfc63efafe5b349051 # v5.10.0
         with:
-          images: docker.io/${{ vars.DOCKERHUB_USERNAME }}/personal-media-host
+          images: docker.io/${{ vars.DOCKERHUB_USERNAME || 'local' }}/personal-media-host
           tags: |
             type=raw,value=latest,enable={{is_default_branch}}
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
             type=semver,pattern={{major}}
-            type=sha,format=short
+            type=sha,format=short,enable=${{ github.event_name != 'schedule' }}
 
-      - name: Build and push (linux/amd64)
-        uses: docker/build-push-action@v6
+      - name: Build (linux/amd64)
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
         with:
           context: .
           platforms: linux/amd64
-          push: true
+          load: true # into the local Docker, to test before pushing
+          pull: true
+          no-cache-filters: runner # a cached layer would hold back security fixes
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           provenance: false # single, simple manifest that Container Manager pulls cleanly
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+      - name: Test the image
+        run: docker/smoke-test.sh "$(printf '%s\n' "$TAGS" | head -n 1)"
+        env:
+          TAGS: ${{ steps.meta.outputs.tags }}
+
+      # Only now, so the token isn't around while the build runs.
+      - name: Log in to Docker Hub
+        if: env.PUBLISH == 'true'
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
+        with:
+          username: ${{ vars.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Push
+        if: env.PUBLISH == 'true'
+        run: printf '%s\n' "$TAGS" | xargs -n 1 docker push
+        env:
+          TAGS: ${{ steps.meta.outputs.tags }}

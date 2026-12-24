@@ -1,0 +1,17 @@
+name: Weekly rebuild
+
+# Rebuilds `latest` from main so it gets Node, Alpine and ffmpeg security fixes.
+# A separate file because GitHub disables a workflow with a schedule after 60
+# quiet days, and that would also stop publishing on merge.
+
+on:
+  schedule:
+    - cron: "17 4 * * 1"
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    uses: ./.github/workflows/docker-publish.yml
+    secrets: inherit

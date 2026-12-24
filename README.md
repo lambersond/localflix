@@ -185,17 +185,27 @@ A prebuilt image is published on Docker Hub — no need to build it yourself:
 ```bash
 docker pull lambersond/personal-media-host
 
+# /media is your library (symlinks are followed); /data holds everything the app writes
+mkdir -p data
 docker run -d --name media-host -p 3000:3000 \
+  --user "$(id -u):$(id -g)" \
+  --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges:true \
   -e TMDB_API_TOKEN=... \
-  -v /nas/media:/media \   # your library (symlinks are followed)
-  -v $(pwd)/data:/data \   # ALL app state: sqlite db, artwork, avatars, job logs
+  -v /nas/media:/media \
+  -v "$(pwd)/data:/data" \
   lambersond/personal-media-host
 ```
 
+**It doesn't run as root.** `--user` sets who it runs as (`1000:1000` if you leave it out), and that user needs write
+access to both folders. If it can't write to `/data`, it stops and logs how to fix that. Images built before
+24 December 2026 did run as root: see
+[Upgrading to the non-root image](DEPLOY.md#upgrading-to-the-non-root-image). The rest of that line is optional and
+limits what a break-in could do.
+
 **Two mounts are all you need.** Everything the app writes lives under `/data` — `media.sqlite` (+ WAL),
-`images/` (cached artwork), `avatars/` (uploaded profile pictures) and `logs/` (per-run job logs) — so that
-single mount persists the lot. To keep artwork on a different (larger) disk, add
-`-v /nas/artwork:/data/images`, or point `IMAGE_DIR` anywhere you like.
+`images/` (cached artwork), `cache/` (resized artwork, safe to delete), `avatars/` (uploaded profile pictures)
+and `logs/` (per-run job logs) — so that single mount persists the lot. To keep artwork on a different
+(larger) disk, add `-v /nas/artwork:/data/images`, or point `IMAGE_DIR` anywhere you like.
 
 On boot the container prints the absolute paths it resolved, e.g.
 `[instrumentation] paths: db=/data/media.sqlite media=/media images=/data/images avatars=/data/avatars logs=/data/logs`.

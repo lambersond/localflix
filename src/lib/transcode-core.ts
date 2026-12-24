@@ -12,7 +12,7 @@ import { walkVideos } from "./fs-scan";
 import type { DB, Logger } from "./scan";
 
 /**
- * Resolve the ffmpeg binary. In Docker we install the system package (apt) and
+ * Resolve the ffmpeg binary. In Docker we install the system package (apk) and
  * point `FFMPEG_PATH` at it; locally `ffmpeg-static` ships a bundled binary;
  * otherwise fall back to whatever `ffmpeg` is on PATH.
  */
@@ -27,12 +27,23 @@ export function outputFor(filePath: string): string {
   return join(dir, `${base.slice(dir.length + 1)}.mp4`);
 }
 
+/**
+ * The containers ffmpeg may open. Without a limit it goes by content, so a
+ * playlist renamed to `.avi` would make it read whatever other files that lists.
+ * Covers everything in `VIDEO_EXTENSIONS`, plus what mislabelled files often are.
+ */
+const INPUT_FORMATS =
+  "avi,asf,matroska,webm,mov,mp4,m4a,3gp,3g2,mj2,mpeg,mpegts,mpegvideo,flv,ogg,rm,dv,mxf,wtv,nut";
+
 /** Transcode one file to MP4 (H.264/AAC, faststart) via ffmpeg. */
 export function transcodeFile(input: string, output: string): Promise<void> {
   const bin = resolveFfmpeg();
   const args = [
     "-y",
+    "-format_whitelist", INPUT_FORMATS,
     "-i", input,
+    // Old camera files (MJPEG) use full-range colour; bring it to the usual range.
+    "-vf", "scale=out_range=tv",
     "-c:v", "libx264",
     "-preset", "veryfast",
     "-crf", "23",

@@ -6,7 +6,7 @@ const nextConfig: NextConfig = {
   // better-sqlite3 is a native module; opt it out of Server Component bundling
   // so Next uses a native require at runtime.
   serverExternalPackages: ["better-sqlite3"],
-  // ffmpeg comes from the system package (apt) in Docker via FFMPEG_PATH, so the
+  // ffmpeg comes from the system package (apk) in Docker via FFMPEG_PATH, so the
   // bundled ffmpeg-static binary is dead weight in the standalone trace.
   outputFileTracingExcludes: {
     "/*": [
@@ -23,6 +23,9 @@ const nextConfig: NextConfig = {
     },
   },
   images: {
+    // Resized artwork is cached on disk, in the /data mount when in Docker. The
+    // default limit is half the free space, which on a NAS can be terabytes.
+    maximumDiskCacheSize: 500_000_000,
     // TMDB artwork is hot-linked from its CDN and loaded via next/image.
     remotePatterns: [
       {
