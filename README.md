@@ -198,11 +198,10 @@ docker run -d --name media-host -p 3000:3000 \
   lambersond/personal-media-host
 ```
 
-**It doesn't run as root.** `--user` sets who it runs as (`1000:1000` if you leave it out), and that user needs write
-access to both folders. If it can't write to `/data`, it stops and logs how to fix that. Images built before
-24 December 2026 did run as root: see
-[Upgrading to the non-root image](DEPLOY.md#upgrading-to-the-non-root-image). The rest of that line is optional and
-limits what a break-in could do.
+**It doesn't stay root.** `--user` sets who it runs as, and that user needs write access to both folders. The line
+after it is optional and limits what a break-in could do. Leave both lines out and the container starts as root, hands
+`/data` to the user who owns your media, and continues as that user; `PUID` and `PGID` pick another one. More in
+[Choose who the app runs as](DEPLOY.md#choose-who-the-app-runs-as).
 
 **Two mounts are all you need.** Everything the app writes lives under `/data` — `media.sqlite` (+ WAL),
 `images/` (cached artwork), `cache/` (resized artwork, safe to delete), `avatars/` (uploaded profile pictures)
@@ -251,5 +250,6 @@ relative to the working directory.
 | `AVATAR_DIR`       | `/data/avatars`       | `./data/avatars`  | Uploaded profile pictures.                    |
 | `LOG_DIR`          | `/data/logs`          | `./data/logs`     | Timestamped per-run scan/transcode/artwork logs. |
 | `FFMPEG_PATH`      | `/usr/bin/ffmpeg`     | `ffmpeg-static`   | ffmpeg binary.                                |
+| `PUID`, `PGID`     | owner of the media    | —                 | User and group to run as, if `--user` isn't set. |
 | `SCAN_AT_HOUR`     | `3`                   | `3`               | Hour (0–23, local) of the daily scan; `off` to disable. |
 | `SCAN_ON_STARTUP`  | `false`               | `false`           | Also scan once when the server starts.        |

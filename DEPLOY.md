@@ -21,7 +21,16 @@ exist. The `data` folder holds `media.sqlite` (+ WAL) and the cached artwork.
 
 ### Choose who the app runs as
 
-The app doesn't run as root, so it can only touch what one ordinary NAS user can. Best is a user made just for it:
+The app doesn't need to be root. You can leave the choice to it, or make it yourself.
+
+**Leave it to the app.** If you set nothing, the container starts as root, hands its own files in `/data` to an
+ordinary user, and continues as that user. It takes the owner of your media, after checking they can use every folder
+and video in it. If nobody fits, it stays root and the log says why.
+
+**Pick the user, still without `user:`.** Set the environment variables `PUID` and `PGID`. This is the way for a
+container made by hand in Container Manager.
+
+**Never root at all.** This is what `compose.yaml` does, and the safest. Best is a user made just for the app:
 
 1. *Control Panel → User & Group → Create*, e.g. `mediahost`. Give it **Read/Write** on the `media` and `docker`
    shared folders, and no application permissions. Set the access on the user itself: access that comes from a
@@ -30,15 +39,14 @@ The app doesn't run as root, so it can only touch what one ordinary NAS user can
    ```bash
    id mediahost    # uid=1027(mediahost) gid=100(users) …
    ```
-3. Give it the data folder. Don't `chmod` it (that can wipe Synology's own permissions), and leave the media
-   folder's owner alone.
+3. Give it the data folder, with the container stopped. Don't `chmod` it (that can wipe Synology's own permissions),
+   and leave the media folder's owner alone.
    ```bash
    sudo chown -R 1027:100 /volume1/docker/personal-media-host/data
    ```
    If you mount artwork from another disk (`/data/images`), do the same for that folder.
 
-If something is off, the container log says so: it won't start without write access to `/data`, and it warns when
-it can't read or write `/media`.
+The container log starts with who it runs as, and warns when that user can't use a folder.
 
 ## 3. Deploy in Container Manager
 
@@ -49,8 +57,7 @@ the image from Docker Hub and starts it.
 The project is the way to get the locked-down setup: a non-root user of your choice, a read-only container and no
 special privileges (see the comments in `compose.yaml`).
 
-Manual alternative (**Image → pull from Docker Hub**, then **Container → Create**). Unless
-you can set a user there, the app runs as `1000:1000`, and both folders must be writable by that id:
+Manual alternative (**Image → pull from Docker Hub**, then **Container → Create**):
 - **Port:** map host `3000` → container `3000` (change the host side to avoid conflicts).
 - **Volumes:**
   - `/volume1/media` → `/media` (read-write)
@@ -126,22 +133,21 @@ Wi-Fi as the TV. If that fails too, the firewall is the likely cause: the TV dow
 
 ## Upgrading to the non-root image
 
-Images built before 24 December 2026 ran as root, so the files in your data folder belong to root. The new image
-can't write to them until you hand them over, once. Until then it stops at startup, changes nothing, and logs these
-steps.
+Images built before 24 December 2026 ran as root. **Updating needs no changes**: the new image takes care of the old
+data folder by itself, whether you use a project or a container made by hand.
 
-1. **Stop** the project (*Container Manager → Project → Stop*).
-2. Over SSH, make a backup:
-   ```bash
-   sudo cp -a /volume1/docker/personal-media-host/data /volume1/docker/personal-media-host/data-backup
-   ```
-3. Follow [Choose who the app runs as](#choose-who-the-app-runs-as), including the `chown`.
-4. Update the project's `compose.yaml`: copy in `pull_policy`, `user`, `read_only`, `tmpfs`, `cap_drop` and
-   `security_opt` from the one in this repo.
-5. **Build** the project, check that it's healthy, then delete `data-backup`.
+To also get the locked-down setup, stop the project, follow the "Never root at all" steps in
+[Choose who the app runs as](#choose-who-the-app-runs-as), copy `pull_policy`, `user`, `read_only`, `tmpfs`,
+`cap_drop` and `security_opt` from this repo's `compose.yaml` into yours, and **Build**.
 
-To go back, change the image tag to `sha-cf30fc2`, the last one built to run as root, and **Build** again. It works
-with the new settings and the handed-over folder.
+To go back to the last image that ran as root, use the tag `sha-cf30fc2`. It works with the new settings and with
+the handed-over folder.
+
+If you already made a container with `cap_drop` but no `user:`, add `user:` (or drop `cap_drop`): without it the app
+can't leave root by itself, and may not be allowed to open your data.
+
+The images `sha-11110e7`, `sha-7d8b4eb` and `sha-b35e39f` don't start with an old data folder (`unable to open
+database file`, or a message about `chown`). Use a newer one.
 
 If the container stops at once with `operation not permitted`, remove the `no-new-privileges` line and try again.
 
