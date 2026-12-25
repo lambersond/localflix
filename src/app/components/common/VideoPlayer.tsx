@@ -4,10 +4,12 @@ import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { describeSession, isLive, type CastSessionView } from "../cast/api";
+import CastIcon from "../cast/CastIcon";
 import CastPanel, { PILL_CLASS } from "../cast/CastPanel";
 import TvPicker from "../cast/TvPicker";
 import { useTvSession } from "../cast/useTvSession";
 
+import { useAutoHide } from "./useAutoHide";
 import { useCast } from "./useCast";
 import { useRemotePlayback } from "./useRemotePlayback";
 
@@ -28,6 +30,7 @@ interface VideoPlayerProps {
 }
 
 const SAVE_INTERVAL_SECONDS = 10;
+const HIDE_BUTTONS_AFTER_MS = 3000;
 
 export default function VideoPlayer({
   src,
@@ -79,6 +82,12 @@ export default function VideoPlayer({
   // come back once the cast is over.
   if (pickerOpen && tv.session) setPickerOpen(false);
   const canCast = (available || usesServer) && !connected && !tv.session;
+
+  // Only while the video plays here: on a TV, this page is the remote control.
+  const playsHere = !connected && !tv.session && !remote.connected;
+  const { hidden, ignoreRevealingTap } = useAutoHide(HIDE_BUTTONS_AFTER_MS, playsHere);
+  // A button reached with the keyboard always shows.
+  const fadeClass = hidden ? "opacity-0 focus-visible:opacity-100" : "";
 
   /** Where local playback should start, or carry on after the TV. */
   const startAtRef = useRef(initialTvSession?.position ?? resumeSeconds);
@@ -340,27 +349,39 @@ export default function VideoPlayer({
 
   return (
     <div className="fixed inset-0 z-50 bg-black">
-      <Link href={backHref} className={`absolute left-4 top-4 z-20 ${PILL_CLASS}`}>
-        <span aria-hidden>←</span> Back
-      </Link>
-
-      {canCast && (
-        <button
-          type="button"
-          onClick={() => {
-            if (available) void requestSession().catch(() => {});
-            else setPickerOpen(true);
-          }}
-          className={`absolute right-4 top-4 z-10 cursor-pointer ${PILL_CLASS}`}
-          aria-label="Cast to a device"
+      <div
+        className="contents"
+        onClickCapture={ignoreRevealingTap}
+        // Focus left behind by a mouse click would keep a button from fading.
+        onMouseDown={(event) => event.preventDefault()}
+      >
+        <Link
+          href={backHref}
+          className={`absolute left-4 top-4 z-20 ${PILL_CLASS} duration-300 ${fadeClass}`}
         >
-          <span aria-hidden>📺</span>{" "}
-          {remote.connected ? "Casting" : "Cast"}
-        </button>
-      )}
+          <span aria-hidden>←</span> Back
+        </Link>
+
+        {canCast && (
+          <button
+            type="button"
+            onClick={() => {
+              if (available) void requestSession().catch(() => {});
+              else setPickerOpen(true);
+            }}
+            className={`absolute right-4 top-4 z-10 cursor-pointer ${PILL_CLASS} duration-300 ${fadeClass}`}
+            aria-label="Cast to a device"
+          >
+            <CastIcon className="size-5" />
+            {remote.connected ? "Casting" : "Cast"}
+          </button>
+        )}
+      </div>
 
       {canCast && available && isLocalhost && !castBaseUrl && (
-        <p className="absolute right-4 top-16 z-10 max-w-xs rounded bg-black/70 px-3 py-2 text-right text-xs text-yellow-300 backdrop-blur">
+        <p
+          className={`absolute right-4 top-16 z-10 max-w-xs rounded bg-black/70 px-3 py-2 text-right text-xs text-yellow-300 backdrop-blur transition duration-300 ${fadeClass}`}
+        >
           Open this app by its LAN address (not localhost) so the cast device can reach the video.
         </p>
       )}

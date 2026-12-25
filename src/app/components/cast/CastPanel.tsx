@@ -2,6 +2,8 @@
 
 import type { ReactNode } from "react";
 
+import CastIcon from "./CastIcon";
+
 function fmtTime(seconds: number): string {
   if (!Number.isFinite(seconds) || seconds < 0) return "0:00";
   const total = Math.floor(seconds);
@@ -44,9 +46,7 @@ export default function CastPanel({
     "cursor-pointer p-2 text-sm text-white/90 hover:text-white disabled:cursor-default disabled:opacity-40";
   return (
     <div className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-6 bg-black/85 px-6 text-center text-white">
-      <span aria-hidden className="text-5xl">
-        📺
-      </span>
+      <CastIcon className="size-12" />
       <p className="max-w-md text-lg font-medium" role="status">
         {heading}
       </p>
