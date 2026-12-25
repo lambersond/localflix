@@ -9,7 +9,8 @@ services:
     restart: unless-stopped
     # Who the app runs as: the numbers `id <username>` prints over SSH, e.g.
     # "1027:100", for a user who can read and write both folders under `volumes`.
-    # See "Choose who the app runs as" in DEPLOY.md.
+    # See "Choose who the app runs as" in DEPLOY.md. Without this line the app picks
+    # a user by itself; then also remove `cap_drop`, which it needs for that.
     user: "<uid>:<gid>"
     # Only if that user's access to a folder comes from another group: its number.
     # group_add: ["65536"]

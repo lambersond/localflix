@@ -104,10 +104,6 @@ updates — only the app code changes.
 3. Verify health: the container should report **healthy** (green) within ~40s,
    and `http://<nas-ip>:3000` should load.
 
-> **Coming from an image built before 24 December 2026?** Those ran as root, and the
-> data folder needs a one-time change first:
-> [Upgrading to the non-root image](DEPLOY.md#upgrading-to-the-non-root-image).
-
 ### Verifying a deployment
 - Container Manager shows the container **healthy** (the baked-in `HEALTHCHECK`).
 - `http://<nas-ip>:3000` serves; `/movies`, `/shows`, and `/admin` load.

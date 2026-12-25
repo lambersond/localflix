@@ -1,22 +1,30 @@
 /**
- * Container entry point: check the mounted folders, then start the server.
+ * Container entry point: stop being root, check the mounted folders, then start
+ * the server.
  *
- * The container doesn't run as root, so the folders it's given have to belong to
- * the user it runs as. When they don't (above all after upgrading from an image
- * that did run as root), say exactly what to do. Without this the database fails
- * to open with a bare "unable to open database file".
+ * With `user:` set in compose.yaml it never was root, and the folders have to
+ * belong to that user already. When they don't, say exactly what to do. Without
+ * this the database fails to open with a bare "unable to open database file".
  */
-import { accessSync, closeSync, constants, existsSync, mkdirSync, openSync, readdirSync, unlinkSync } from "node:fs";
+import { accessSync, closeSync, constants, existsSync, mkdirSync, openSync, readdirSync, statSync, unlinkSync } from "node:fs";
 import { dirname, join } from "node:path";
 
+import { leaveRoot } from "./leave-root.mjs";
+
 const { R_OK, W_OK, X_OK } = constants;
-const uid = process.getuid();
-const gid = process.getgid();
 
 const databasePath = process.env.DATABASE_PATH ?? "/data/media.sqlite";
 const dataDir = dirname(databasePath);
 const mediaDir = process.env.MEDIA_DIR ?? "/media";
 const cacheDir = "/data/cache"; // `.next/cache` in the image is a link to this
+const databaseFiles = ["", "-wal", "-shm"].map((suffix) => databasePath + suffix);
+
+if (process.getuid() === 0) {
+  const { IMAGE_DIR, AVATAR_DIR, LOG_DIR } = process.env;
+  leaveRoot({ dataDir, mediaDir, databaseFiles, appDirs: [IMAGE_DIR, AVATAR_DIR, LOG_DIR, cacheDir] });
+}
+const uid = process.getuid();
+const gid = process.getgid();
 
 function allows(path, mode) {
   try {
@@ -42,37 +50,37 @@ function canCreateIn(dir) {
 /** What stops the database from working, or null. The app can't run without it. */
 function findBlocker() {
   if (!allows(dataDir, R_OK | X_OK) || !canCreateIn(dataDir)) return dataDir;
-  const files = [databasePath, `${databasePath}-wal`, `${databasePath}-shm`];
-  return files.find((file) => existsSync(file) && !allows(file, R_OK | W_OK)) ?? null;
+  return databaseFiles.find((file) => existsSync(file) && !allows(file, R_OK | W_OK)) ?? null;
 }
 
 const blocker = findBlocker();
+if (blocker && uid === 0) {
+  const owner = statSync(existsSync(blocker) ? blocker : "/");
+  console.error(`
+[start] Can't write to ${blocker}, so LocalFlix can't start. Nothing was changed.
+
+  The container runs as root but without root's usual abilities. Either remove
+  \`cap_drop\` from its settings, or set its user to ${owner.uid}:${owner.gid}, who that belongs to.
+`);
+  process.exit(1);
+}
 if (blocker) {
   console.error(`
 [start] Can't write to ${blocker}, so LocalFlix can't start. Nothing was changed.
 
   This container runs as user ${uid}, group ${gid}, and the data folder has to belong
-  to that user. Newer images no longer run as root, so this is expected once,
-  after upgrading. To fix it:
-
-  1. In compose.yaml, set \`user:\` to a user who can read and write your media
-     folder (run \`id <username>\` over SSH to see the numbers).
-  2. Stop the container and give that user the folder you mount at ${dataDir}:
+  to that user. Either remove \`user:\` and \`cap_drop\` from the container's settings,
+  and the app sorts this out by itself, or stop the container and hand over the
+  folder you mount at ${dataDir}:
 
        sudo chown -R ${uid}:${gid} /path/to/your/data/folder
 
-     (use the numbers from step 1 if you changed them)
-  3. Start it again.
-
-  See "Upgrading to the non-root image" in DEPLOY.md.
+  See "Choose who the app runs as" in DEPLOY.md.
 `);
   process.exit(1);
 }
 
 // Everything below only costs a feature, so it's a warning.
-if (uid === 0) {
-  console.warn("[start] running as root. Set `user:` in compose.yaml (see DEPLOY.md).");
-}
 for (const [dir, consequence] of [
   [process.env.IMAGE_DIR, "artwork won't be saved for offline use"],
   [process.env.AVATAR_DIR, "profile pictures can't be uploaded"],
@@ -95,7 +103,7 @@ for (const [dir, consequence] of [
 if (!allows(mediaDir, R_OK | X_OK)) {
   console.warn(
     `[start] user ${uid}:${gid} can't read ${mediaDir}, so scans will find nothing. ` +
-      "Set `user:` in compose.yaml to a user with access to the media folder.",
+      "Give that user access to it, or run the app as one who has it.",
   );
 } else {
   if (!allows(mediaDir, W_OK)) {
@@ -125,4 +133,4 @@ try {
   console.warn("[start] can't write to /tmp:", err.message);
 }
 
-await import("./server.js");
+await import("./next-server.js");

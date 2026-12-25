@@ -50,13 +50,14 @@ RUN apk upgrade --no-cache \
 # Named one by one: Next's file tracing also puts the whole project folder in
 # `standalone`, source and all, and none of that belongs in a public image.
 # Owned by root, so the server can't change its own code.
-COPY --from=builder /app/.next/standalone/server.js /app/.next/standalone/package.json ./
+COPY --from=builder /app/.next/standalone/server.js ./next-server.js
+COPY --from=builder /app/.next/standalone/package.json ./
 COPY --from=builder /app/.next/standalone/node_modules ./node_modules
 COPY --from=builder /app/.next/standalone/.next ./.next
 COPY --from=builder /app/.next/static ./.next/static
 COPY --from=builder /app/public ./public
 COPY --from=builder /app/drizzle ./drizzle
-COPY docker/start.mjs ./
+COPY docker/server.js docker/start.mjs docker/leave-root.mjs ./
 
 # Everything the app writes lives under /data (sqlite + WAL, cached artwork,
 # uploaded avatars, job logs), so a single mount persists it all, and the rest
@@ -64,7 +65,7 @@ COPY docker/start.mjs ./
 # own: resized images, kept in /data too, and static files it can remake.
 RUN rm -rf .next/cache && ln -s /data/cache .next/cache \
   && ln -s /tmp/route-cache .next/server/route-cache \
-  && mkdir -p /data /media && chown 1000:1000 /data /media
+  && rm -rf /media/* && mkdir -p /data /media && chown 1000:1000 /data /media
 
 # Only the two real mount points. Declaring a NESTED path here (e.g.
 # /data/images) makes Docker mount an anonymous volume over that subdirectory of
@@ -75,15 +76,17 @@ RUN rm -rf .next/cache && ln -s /data/cache .next/cache \
 VOLUME ["/data", "/media"]
 EXPOSE 3000
 
-# Not root. Override with `user:` in compose.yaml to match whoever owns the
-# mounted folders on the host; any uid works.
-USER 1000:1000
+# No USER here on purpose. Containers made for an older image have a data folder
+# that belongs to root, and it takes root to hand that over. start.mjs does so and
+# then becomes an ordinary user before the server starts (see leave-root.mjs). With
+# `user:` set in compose.yaml, as recommended, it isn't root for even a moment.
 
 # Report health to Container Manager; allow a generous start period for
 # first-boot migrations + index seed.
 HEALTHCHECK --interval=30s --timeout=5s --start-period=40s --retries=3 \
   CMD wget -q -O /dev/null "http://127.0.0.1:${PORT}/" || exit 1
 
-# Checks the mounts, then runs the server. instrumentation.ts applies migrations
-# and starts the 3 AM scan scheduler on boot.
-CMD ["node", "start.mjs"]
+# Leaves root, checks the mounts, then runs the server. instrumentation.ts applies
+# migrations and starts the 3 AM scan scheduler on boot. Don't rename server.js:
+# existing containers have this command stored.
+CMD ["node", "server.js"]
